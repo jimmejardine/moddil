@@ -1,0 +1,551 @@
+// covers: contract.invariant.1
+
+// A function of a struct's own impls may break the struct's invariants in the structs it holds
+// alone: those its locals are, and those its parameters borrow. They are asked before anything
+// else can see them; every other struct of the type is asked after each change.
+
+#[derive(Debug)]
+struct Span {
+    lo: int,
+    hi: int,
+    invariant lo <= hi,
+}
+
+fn sp() -> Span {
+    Span { lo: 0, hi: 1 }
+}
+
+/// Code outside the struct, which takes it that the invariants hold.
+fn seen(s: &Span) -> int {
+    assert(s.lo <= s.hi);
+    s.hi - s.lo
+}
+
+struct Bag {
+    s: Span,
+}
+
+view Lent {
+    s: &mut Span,
+}
+
+view Shown {
+    s: &Span,
+}
+
+fn seen_opt(s: Option<&Span>) -> int {
+    match s {
+        Some(s) => seen(s),
+        None    => 0,
+    }
+}
+
+fn apply(s: &mut Span, f: impl Fn(&mut Span)) -> int {
+    f(s);
+    seen(s)
+}
+
+fn run(f: impl Fn() -> int) -> int {
+    f()
+}
+
+trait Get {
+    fn get(&self) -> &Span;
+
+    fn twice(&self) -> int {
+        seen(self.get()) * 2
+    }
+
+    fn len(&self) -> int;
+}
+
+impl Get for Span {
+    fn get(&self) -> &Span {
+        self  //~ trap
+    }
+
+    fn len(&self) -> int {
+        self.hi - self.lo
+    }
+}
+
+fn got<T: Get>(x: &T) -> int {
+    x.len()
+}
+
+impl Display for Span {
+    fn fmt(&self, w: &mut dyn TextWrite) {
+        let _ = self.hi;
+        w.write_str("span");
+    }
+}
+
+// What a function holds: broken and mended, with its own functions called between.
+impl Span {
+    fn shift(&mut self, by: int) {
+        self.lo += by;
+        self.hi += by;
+    }
+
+    fn size(&self) -> int {
+        self.hi - self.lo
+    }
+
+    fn held(&mut self) -> int {
+        self.lo = 99;
+        let broken = self.size() + self.len();
+        let _ = fmt"{self} {self:?}";
+        self.lo = 0;
+        broken + seen(self)
+    }
+
+    fn size_of(&self, other: &Span) -> int {
+        self.hi - other.lo
+    }
+
+    fn parts(&mut self) -> int {
+        let Span { lo, hi } = self;
+        swap(lo, hi);
+        swap(lo, hi);
+        let lo = &mut self.lo;
+        *lo = 99;
+        *lo = 0;
+        seen(self)
+    }
+
+    fn owned(self) -> Option<Span> {
+        let mut s = self;
+        s.lo = 99;
+        s.hi = 100;
+        Some(s)
+    }
+
+    fn two(a: &mut Span, b: &mut Span) {
+        a.lo = 99;
+        b.lo = a.lo;
+        let _ = a.size_of(b);
+        a.lo = 0;
+        b.lo = 0;
+    }
+
+    fn deferred(&mut self) {
+        defer {
+            self.lo = 0;
+        }
+        self.lo = 99;
+    }
+}
+
+test "what it holds may be broken for a while" {
+    let mut s = sp();
+    s.shift(3);
+    s.shift(-3);
+    s.held()  // => -195
+    ;
+    s.parts()  // => 1
+    ;
+    s.deferred();
+    let mut t = sp();
+    Span::two(&mut s, &mut t);
+    seen(&s) + seen(&t)  // => 2
+    ;
+    match s.owned() {
+        Some(s) => seen(&s),
+        None    => 0,
+    }  // => 1
+}
+
+// What it does not hold: an element, a part of another value, what a view borrows.
+impl Span {
+    fn in_vec(v: &mut Vec<Span>) {
+        v[0].lo = 1;
+        v[0].lo = 99;  //~ trap
+    }
+
+    fn in_struct(b: &mut Bag) {
+        b.s.lo = 99;  //~ trap
+    }
+
+    fn in_value(b: Bag) -> Bag {
+        let mut b = b;
+        b.s.lo = 99;  //~ trap
+        b
+    }
+
+    fn in_each(v: &mut Vec<Span>) {
+        for s in v.iter_mut() {
+            s.lo = 99;  //~ trap
+        }
+    }
+
+    fn in_option(v: &mut Option<Span>) {
+        if let Some(s) = v {
+            s.lo = 99;  //~ trap
+        }
+    }
+
+    fn in_box(v: &mut Box<Span>) {
+        v.lo = 99;  //~ trap
+    }
+
+    fn in_slice(v: &mut [Span]) {
+        v[0].lo = 99;  //~ trap
+    }
+
+    fn in_array() -> [Span; 2] {
+        let mut a = [sp(), sp()];
+        a[0].lo = 99;  //~ trap
+        a
+    }
+
+    fn in_made_vec() -> Vec<Span> {
+        let mut v: Vec<Span> = [sp()];
+        v[0].lo = 99;  //~ trap
+        v
+    }
+
+    fn in_view(v: &mut Lent) {
+        v.s.lo = 99;  //~ trap
+    }
+
+    fn in_given_view(v: Lent) {
+        v.s.lo = 99;  //~ trap
+    }
+
+    fn in_tuple(t: (&mut Span, int)) {
+        t.0.lo = 99;  //~ trap
+    }
+
+    fn in_given_option(t: Option<&mut Span>) {
+        match t {
+            Some(s) => {
+                s.lo = 99;  //~ trap
+            }
+            None => {}
+        }
+    }
+
+    fn by_name(v: &mut Vec<Span>) {
+        let s = &mut v[0];
+        s.lo = 99;  //~ trap
+    }
+}
+
+test "an element of a `Vec`" {
+    let mut v: Vec<Span> = [sp()];
+    Span::in_vec(&mut v);
+}
+
+test "a field" {
+    let mut b = Bag { s: sp() };
+    Span::in_struct(&mut b);
+}
+
+test "a field of a value" {
+    seen(&Span::in_value(Bag { s: sp() }).s);
+}
+
+test "each of a loop" {
+    let mut v: Vec<Span> = [sp()];
+    Span::in_each(&mut v);
+}
+
+test "in an `Option`" {
+    let mut v = Some(sp());
+    Span::in_option(&mut v);
+}
+
+test "in a `Box`" {
+    let mut v = Box::new(sp());
+    Span::in_box(&mut v);
+}
+
+test "in a slice" {
+    let mut v = [sp()];
+    Span::in_slice(&mut v[..]);
+}
+
+test "in an array of its own" {
+    seen(&Span::in_array()[0]);
+}
+
+test "in a `Vec` of its own" {
+    seen(&Span::in_made_vec()[0]);
+}
+
+test "behind a view" {
+    let mut s = sp();
+    let mut v = Lent { s: &mut s };
+    Span::in_view(&mut v);
+}
+
+test "behind a view given" {
+    let mut s = sp();
+    Span::in_given_view(Lent { s: &mut s });
+}
+
+test "behind a tuple's borrow" {
+    let mut s = sp();
+    Span::in_tuple((&mut s, 1));
+}
+
+test "behind an `Option`'s borrow" {
+    let mut s = sp();
+    Span::in_given_option(Some(&mut s));
+}
+
+test "behind a borrow with a name" {
+    let mut v: Vec<Span> = [sp()];
+    Span::by_name(&mut v);
+}
+
+// What it holds, used whole while it is broken, in each form.
+impl Span {
+    fn to_option(&mut self) -> int {
+        self.lo = 99;
+        let r = seen_opt(Some(&*self));  //~ trap
+        self.lo = 0;
+        r
+    }
+
+    fn to_array(&mut self) -> int {
+        self.lo = 99;
+        let all = [&*self];  //~ trap
+        let r = seen(all[0]);
+        self.lo = 0;
+        r
+    }
+
+    fn to_view(&mut self) -> int {
+        self.lo = 99;
+        let r = seen(Shown { s: self }.s);  //~ trap
+        self.lo = 0;
+        r
+    }
+
+    fn to_capture(&mut self) -> int {
+        self.lo = 99;
+        let me = &*self;  //~ trap
+        let r = run(|| seen(me));
+        self.lo = 0;
+        r
+    }
+
+    fn to_closure(&mut self, f: impl Fn(&Span) -> int) -> int {
+        self.lo = 99;
+        let r = f(self);  //~ trap
+        self.lo = 0;
+        r
+    }
+
+    fn to_trait(&mut self) -> int {
+        self.lo = 99;
+        let r = self.twice();  //~ trap
+        self.lo = 0;
+        r
+    }
+
+    fn to_dyn(&mut self) -> int {
+        self.lo = 99;
+        let d: &dyn Get = self;  //~ trap
+        let r = d.len();
+        self.lo = 0;
+        r
+    }
+
+    fn to_generic(&mut self) -> int {
+        self.lo = 99;
+        let r = got(self);  //~ trap
+        self.lo = 0;
+        r
+    }
+
+    fn to_fn_value(&mut self) -> int {
+        let f = Span::size;
+        self.lo = 99;
+        let r = f(self);  //~ trap
+        self.lo = 0;
+        r
+    }
+
+    fn to_own_borrow(&mut self) -> int {
+        self.lo = 99;
+        let r = seen(self.get());
+        self.lo = 0;
+        r
+    }
+
+    fn to_swap(&mut self, other: &mut Span) {
+        self.lo = 99;
+        swap(self, other);  //~ trap
+        self.lo = 0;
+    }
+
+    fn to_vec(&mut self, v: &mut Vec<Span>) {
+        let mut t = sp();
+        t.lo = 99;
+        v.push(t);  //~ trap
+    }
+
+    fn to_place(&mut self, other: &mut Span) {
+        let mut t = sp();
+        t.lo = 99;
+        *other = t;  //~ trap
+    }
+
+    fn to_other(mut s: &mut Span, t: &mut Span) {
+        s.lo = 99;
+        s = t;  //~ trap
+        s.lo = 0;
+    }
+
+    // A closure written here is no code of the struct's.
+    fn by_closure(&mut self) -> int {
+        let r = apply(self, |x: &mut Span| {
+            x.lo = 99;  //~ trap
+        });
+        self.lo = 0;
+        r
+    }
+
+    fn by_capture(self) -> Span {
+        let mut s = self;
+        let mut g = || {
+            s.lo = 99;  //~ trap
+            s
+        };
+        g()
+    }
+
+    fn by_task(&mut self) -> int with spawn, suspend {
+        self.lo = 50;
+        let me = &*self;  //~ trap
+        let r = scope(|sc| {
+            let t = sc.spawn(|| seen(me));
+            t.join()
+        });
+        self.lo = 0;
+        r
+    }
+}
+
+test "to an `Option`" {
+    sp().to_option();
+}
+
+test "to an array" {
+    sp().to_array();
+}
+
+test "to a view" {
+    sp().to_view();
+}
+
+test "to a capture" {
+    sp().to_capture();
+}
+
+test "to a closure" {
+    sp().to_closure(seen);
+}
+
+test "to a trait's default method" {
+    sp().to_trait();
+}
+
+test "to a `dyn` borrow" {
+    sp().to_dyn();
+}
+
+test "to a generic function" {
+    sp().to_generic();
+}
+
+test "to a `fn` value" {
+    sp().to_fn_value();
+}
+
+test "given back by a function of its own" {
+    sp().to_own_borrow();
+}
+
+test "to `swap`" {
+    let mut t = sp();
+    sp().to_swap(&mut t);
+}
+
+test "to a `Vec`" {
+    let mut v: Vec<Span> = [];
+    sp().to_vec(&mut v);
+}
+
+test "to another place" {
+    let mut t = sp();
+    sp().to_place(&mut t);
+}
+
+test "left for another" {
+    let mut s = sp();
+    let mut t = sp();
+    Span::to_other(&mut s, &mut t);
+}
+
+test "changed in a closure lent it" {
+    sp().by_closure();
+}
+
+test "changed in a closure that captured it" {
+    sp().by_capture();
+}
+
+test "seen by another task" {
+    sp().by_task();
+}
+
+// The clone of a `Copy` struct is a copy of it as it is.
+#[derive(Clone, Copy)]
+struct Point {
+    lo: int,
+    hi: int,
+    invariant lo <= hi,
+}
+
+impl Point {
+    fn cloned(&mut self) -> int {
+        self.lo = 99;
+        let all = [self.clone()];  //~ trap
+        self.lo = 0;
+        all[0].hi - all[0].lo
+    }
+}
+
+test "the clone of a `Copy` struct" {
+    let mut p = Point { lo: 0, hi: 1 };
+    p.cloned();
+}
+
+// One inside itself, and one of a generic struct.
+struct Node<T> {
+    v: int,
+    max: int,
+    of: T,
+    next: Option<Box<Node<T>>>,
+    invariant v <= max,
+}
+
+impl<T> Node<T> {
+    fn raise_next(&mut self, by: int) {
+        self.v = 99;
+        self.v = 0;
+        if let Some(n) = &mut self.next {
+            n.v += by;  //~ trap
+        }
+    }
+}
+
+test "the next of a list" {
+    let last = Node { v: 0, max: 1, of: "b", next: None };
+    let mut n = Node { v: 0, max: 1, of: "a", next: Some(Box::new(last)) };
+    n.raise_next(1);
+    n.raise_next(1);
+}

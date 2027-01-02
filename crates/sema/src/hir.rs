@@ -465,6 +465,108 @@ pub enum ExprKind {
     },
 }
 
+impl ExprKind {
+    /// The expressions this one is made of, those of its statements and arms among them.
+    pub fn parts(&self) -> Vec<ExprId> {
+        match self {
+            ExprKind::Fmt(pieces) => (pieces.iter())
+                .filter_map(|p| match p {
+                    FmtPiece::Hole(x, spec) => Some([Some(*x), spec.width_arg, spec.precision_arg]),
+                    FmtPiece::Lit(_) => None,
+                })
+                .flatten()
+                .flatten()
+                .collect(),
+            ExprKind::Array(xs) | ExprKind::Tuple(xs) => xs.clone(),
+            ExprKind::RepeatN(a, b) | ExprKind::Binary(_, a, b) | ExprKind::Logic(_, a, b) => {
+                vec![*a, *b]
+            }
+            &ExprKind::Index { base, index } => vec![base, index],
+            &ExprKind::Slice {
+                base, start, end, ..
+            } => [Some(base), start, end].into_iter().flatten().collect(),
+            ExprKind::Repeat(x, _)
+            | ExprKind::ConstBlock(x)
+            | ExprKind::Refine(x, _)
+            | ExprKind::Field { base: x, .. }
+            | ExprKind::Let { init: x, .. }
+            | ExprKind::Loop { body: x }
+            | ExprKind::Escape { value: x, .. }
+            | ExprKind::Assert(x)
+            | ExprKind::Question(x)
+            | ExprKind::Pass(x)
+            | ExprKind::Bang(x, _)
+            | ExprKind::Fail(x)
+            | ExprKind::Discard(x)
+            | ExprKind::Closure { body: x, .. }
+            | ExprKind::Ref { expr: x, .. }
+            | ExprKind::Deref(x)
+            | ExprKind::Unary(_, x) => vec![*x],
+            ExprKind::MethodCall { receiver, args, .. } => {
+                [receiver].into_iter().chain(args).copied().collect()
+            }
+            ExprKind::Call { callee, args } => [callee].into_iter().chain(args).copied().collect(),
+            ExprKind::Adt { fields, .. } => fields.iter().map(|&(_, x)| x).collect(),
+            ExprKind::Block { stmts, tail, .. } => {
+                let mut xs = Vec::new();
+                for s in stmts {
+                    match *s {
+                        Stmt::Let { init, else_, .. } => xs.extend([init, else_].iter().flatten()),
+                        Stmt::Defer(x) | Stmt::ErrDefer(x) | Stmt::Expr { expr: x, .. } => {
+                            xs.push(x);
+                        }
+                    }
+                }
+                xs.extend(*tail);
+                xs
+            }
+            &ExprKind::If { cond, then, else_ } => [Some(cond), Some(then), else_]
+                .into_iter()
+                .flatten()
+                .collect(),
+            ExprKind::Match { scrutinee, arms } => {
+                let mut xs = vec![*scrutinee];
+                xs.extend(arms.iter().flat_map(Arm::parts));
+                xs
+            }
+            &ExprKind::While { cond, body } => vec![cond, body],
+            ExprKind::Break { value, .. } | ExprKind::Return(value) => {
+                value.iter().copied().collect()
+            }
+            ExprKind::Select(arms) => arms.iter().flat_map(|a| [a.op, a.body]).collect(),
+            ExprKind::Try { body, catch } => {
+                let mut xs = vec![*body];
+                xs.extend(catch.iter().flatten().flat_map(Arm::parts));
+                xs
+            }
+            ExprKind::AnonImpl { methods, .. } => methods.iter().map(|&(_, x)| x).collect(),
+            ExprKind::With { handlers, body } => {
+                handlers.iter().map(|h| h.value).chain([*body]).collect()
+            }
+            ExprKind::Compare { first, rest } => [*first]
+                .into_iter()
+                .chain(rest.iter().map(|&(_, x)| x))
+                .collect(),
+            &ExprKind::Assign { target, value, .. } => vec![target, value],
+            ExprKind::Missing
+            | ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Bool(_)
+            | ExprKind::TargetIs(_)
+            | ExprKind::Unit
+            | ExprKind::Char(_)
+            | ExprKind::Str(_)
+            | ExprKind::ConstParam(_)
+            | ExprKind::Local(_)
+            | ExprKind::Fn { .. }
+            | ExprKind::AssocFn { .. }
+            | ExprKind::TraitFn { .. }
+            | ExprKind::Continue { .. }
+            | ExprKind::Halt(..) => Vec::new(),
+        }
+    }
+}
+
 /// A piece of a `fmt"…"` literal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FmtPiece {
@@ -590,6 +692,13 @@ pub struct Arm {
     pub guard: Option<ExprId>,
     /// The arm's value.
     pub body: ExprId,
+}
+
+impl Arm {
+    /// The arm's guard, if it has one, and its value.
+    fn parts(&self) -> impl Iterator<Item = ExprId> {
+        self.guard.into_iter().chain([self.body])
+    }
 }
 
 /// An arm of a `select`: the pattern its operation's result is matched with, the operation

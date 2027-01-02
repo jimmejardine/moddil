@@ -35,6 +35,17 @@ pub(super) struct Cfg {
     lends: HashMap<Local, Option<Place>>,
 }
 
+/// Where the code being built was, while some is put between statements built before
+/// ([`Cfg::split`]).
+pub(super) struct Outer {
+    at: BlockId,
+    span: TextRange,
+    node: u32,
+    cleanup: bool,
+    /// The block the statements put aside are in.
+    rest: BlockId,
+}
+
 impl Cfg {
     /// A graph for `body` (its blocks empty), continuing in a new entry block.
     pub(super) fn new(body: Body) -> Cfg {
@@ -136,6 +147,53 @@ impl Cfg {
         })
     }
 
+    /// The body as built so far.
+    pub(super) fn body(&self) -> &Body {
+        &self.body
+    }
+
+    /// Continues before statement `i` of block `b`, or before its terminator past the last: the
+    /// statements from there on go to a block of their own, where [`Cfg::join`] goes. Gives the
+    /// source of what comes next there.
+    pub(super) fn split(&mut self, b: BlockId, i: usize) -> (TextRange, Outer) {
+        let outer = Outer {
+            at: self.current,
+            span: self.span,
+            node: self.node,
+            cleanup: self.cleanup,
+            rest: BlockId(self.body.blocks.len().fit::<u32>()),
+        };
+        let block = &mut self.body.blocks[b.index()];
+        let rest = BasicBlock {
+            statements: block.statements.split_off(i),
+            spans: block.spans.split_off(i),
+            terminator: std::mem::replace(&mut block.terminator, Terminator::Unreachable),
+            terminator_span: block.terminator_span,
+            nodes: block.nodes.split_off(i),
+            terminator_node: block.terminator_node,
+            cleanup: block.cleanup,
+        };
+        let range = match rest.spans.first() {
+            Some(&at) => at,
+            None => rest.call_site(),
+        };
+        self.current = b;
+        self.span = rest.spans.first().copied().unwrap_or(rest.terminator_span);
+        self.node = rest.nodes.first().copied().unwrap_or(rest.terminator_node);
+        self.cleanup = rest.cleanup;
+        self.body.blocks.push(rest);
+        (range, outer)
+    }
+
+    /// Goes on to the statements [`Cfg::split`] put aside, and continues where the code being
+    /// built was before.
+    pub(super) fn join(&mut self, outer: &Outer) {
+        self.terminate_into(Terminator::Goto(outer.rest), outer.at);
+        self.span = outer.span;
+        self.node = outer.node;
+        self.cleanup = outer.cleanup;
+    }
+
     /// The source of what is built now.
     pub(super) fn span(&self) -> TextRange {
         self.span
@@ -151,6 +209,11 @@ impl Cfg {
     pub(super) fn set_cleanups(&mut self, cleanups: Vec<BlockId>, first: usize) {
         self.body.cleanups = cleanups;
         self.body.cleanup_locals = first..self.body.locals.len();
+    }
+
+    /// Records that the locals made since the cleanup blocks were are for them too.
+    pub(super) fn more_cleanup_locals(&mut self) {
+        self.body.cleanup_locals.end = self.body.locals.len();
     }
 
     /// How many locals there are.

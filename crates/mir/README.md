@@ -39,6 +39,14 @@ runners: drops elaborated, instances made, checks a condition proves removed.
   (`ffi.refine.1`): `given_by_c` in `src/build/exprs.rs` for a C function's result, and
   `Code::FromC` in `src/glue.rs`, which is what each runner has C call, for an argument
   (`conformance/2027/ffi/refined`).
+- A struct a function of its own impls may have broken (one it holds,
+  `moddil_sema::own_structs`) is asked its invariants before each use of it whole:
+  `Builder::ask_own` in `src/build/own.rs` reads the built body for the few forms such a use has, so
+  a new way for a value to leave a function needs nothing there unless it is a new form of MIR.
+  Every other struct with invariants, and every refined value, is asked after each change of a part
+  of it, all found by one walk of the changed place (`Builder::holders`)
+  (`conformance/2027/contracts/invariants-own.moddil`,
+  `conformance/2027/contracts/invariants-arrays.moddil`).
 - What the ownership checker accepts and refuses is `conformance/2027/borrows` and
   `conformance/2027/ownership`.
 

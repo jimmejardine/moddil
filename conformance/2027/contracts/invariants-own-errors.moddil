@@ -1,0 +1,66 @@
+// covers: contract.invariant.2
+
+// In a function of a struct's own impls, a struct of the type that it does not hold lends no
+// borrow of a field past a check, as outside.
+
+struct Span {
+    lo: int,
+    hi: int,
+    invariant lo <= hi,
+}
+
+impl Span {
+    fn of_element(v: &mut Vec<Span>) -> &mut int {
+        &mut v[0].lo  //~ E0322
+    }
+
+    fn kept(v: &mut Vec<Span>) {
+        let r = &mut v[0].lo;  //~ E0322
+        *r = 99;
+    }
+
+    fn each(v: &mut Vec<Span>) {
+        for Span { lo, .. } in v.iter_mut() {  //~ E0322
+            *lo = 99;
+        }
+    }
+
+    fn matched(v: &mut Option<Span>) {
+        match v {
+            Some(Span { lo, .. }) => {  //~ E0322
+                *lo = 99;
+            }
+            None => {}
+        }
+    }
+
+    fn captured(&mut self) {
+        let mut g = || {
+            let r = &mut self.lo;  //~ E0322
+            *r = 99;
+        };
+        g();
+    }
+
+    fn add(&mut self, out: &mut Vec<&mut int>) {
+        out.push(&mut self.lo);
+    }
+
+    fn added(v: &mut Vec<Span>, out: &mut Vec<&mut int>) {
+        v[0].add(out);  //~ E0322
+    }
+
+    // What it holds, it may take apart.
+    fn swapped(&mut self) {
+        let r = &mut self.lo;
+        *r = 0;
+        let Span { lo, hi } = self;
+        swap(lo, hi);
+    }
+
+    fn given(&mut self) -> Option<&mut int> {  //~ E0322
+        Some(&mut self.lo)
+    }
+}
+
+fn main() {}

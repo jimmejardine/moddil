@@ -7,7 +7,8 @@
 //! - [`handlers::Handlers`]: where the handlers in scope are.
 //!
 //! The lowering itself is split by topic: [`places`] (places and operands), [`exprs`]
-//! (expressions and statements), [`patterns`] and [`arith`] (operators and comparisons).
+//! (expressions and statements), [`patterns`] and [`arith`] (operators and comparisons). [`own`]
+//! reads the body built for what a struct's own function may have left broken.
 
 use moddil_cast::Fit;
 use moddil_sema::{FnId, Home, LangTrait, LangType, ParamId};
@@ -29,6 +30,7 @@ mod closures;
 mod errors;
 mod exprs;
 mod handlers;
+mod own;
 mod patterns;
 mod places;
 mod scopes;
@@ -280,6 +282,7 @@ fn build<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Option<Body> {
     let mir = Body::new(name, src, track_caller, ret, hir.params.len() + needs.len());
     let mut b = Builder::new(db, owner, hir, types, preds, mir);
     b.glue_only = glue_only.then_some(Local(1));
+    b.own = b.own_locals();
     for &p in &hir.params {
         b.local(p);
         b.params.push(hir.locals[p].range);
@@ -345,7 +348,10 @@ fn build<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Option<Body> {
     }
     b.leave_scopes(0);
     b.cfg.terminate(Terminator::Return);
+    b.ask_own(false);
     b.cleanups();
+    b.ask_own(true);
+    b.cfg.more_cleanup_locals();
     Some(b.cfg.finish())
 }
 
@@ -517,8 +523,9 @@ struct Builder<'a> {
     /// than they are, which the view may still borrow (`refine.base.3`). They are asked their
     /// predicates when something is written through it.
     lent_on: HashMap<Local, Vec<(Ty, Place)>>,
-    /// While an invariant's own check is built: it asks nothing of what it reads.
-    asking: bool,
+    /// The locals that are structs the function built holds, one of the structs' own impls
+    /// ([`own`]).
+    own: Vec<hir::LocalId>,
     /// Set for the call built next, if it gives a place that is about to be written or lent
     /// (`index_mut`, `deref_mut`): it is asked nothing itself.
     placing: bool,
@@ -587,7 +594,7 @@ impl<'a> Builder<'a> {
             unconverted: None,
             lent_on: HashMap::new(),
             placing: false,
-            asking: false,
+            own: Vec::new(),
             lent_asked: Vec::new(),
             captured: HashMap::new(),
             in_closure: false,
@@ -931,132 +938,6 @@ impl Builder<'_> {
             range,
             parts: Vec::new(),
         });
-    }
-
-    /// Whether `ty` is a struct with invariants (`contract.invariant.1`).
-    fn has_invariant(&mut self, ty: &Ty) -> bool {
-        let Some(tr) = self.items.lang_ref(LangTrait::Invariant) else {
-            return false;
-        };
-        matches!(ty, Ty::Adt(..))
-            && matches!(self.solver.implements(ty, &tr), moddil_sema::Answer::Yes(_))
-    }
-
-    /// The function built, if it is one of a struct's own impls that may leave the struct's
-    /// invariants broken while it runs: not a closure's body, nor the invariants' own check.
-    fn own_fn(&self) -> Option<FnId> {
-        match self.base {
-            Item::Fn(f) if !self.in_closure && self.items.fns[f].name != "__holds" => Some(f),
-            _ => None,
-        }
-    }
-
-    /// What a function of a struct's own impls was lent of that struct by `&mut`, a struct
-    /// with invariants: each such parameter's place and type, `self` among them. They are
-    /// checked however the function is left ([`ScopeItem::Invariants`]).
-    fn own_lent(&mut self) -> Vec<(Place, Ty)> {
-        if self.own_fn().is_none() {
-            return Vec::new();
-        }
-        let mut lent = Vec::new();
-        for p in self.hir.params.clone() {
-            let l = self.local(p);
-            let Ty::Ref(true, t) = self.cfg.local_ty(l) else {
-                continue;
-            };
-            if matches!(&*t, Ty::Adt(a, ..) if self.own_method_of(*a)) && self.has_invariant(&t) {
-                lent.push((Place::local(l).deref(), (*t).clone()));
-            }
-        }
-        lent
-    }
-
-    /// Checks the invariants of what the function was lent ([`Builder::own_lent`]), at its
-    /// name.
-    fn own_invariants(&mut self) {
-        let Some(f) = self.own_fn() else { return };
-        let range = self.items.fns[f].name_range;
-        for (place, ty) in self.own_lent() {
-            self.invariant(place, &ty, range);
-        }
-    }
-
-    /// Whether `ty` is the struct whose own impl's function is being built, one with
-    /// invariants that the function may break while it runs.
-    fn own_struct(&mut self, ty: &Ty) -> bool {
-        self.own_fn().is_some()
-            && matches!(ty, Ty::Adt(a, ..) if self.own_method_of(*a))
-            && self.has_invariant(ty)
-    }
-
-    /// The value at `place`, of type `ty`, is about to be moved or copied whole. In a
-    /// function of its own impls a struct may be changed in place with its invariants
-    /// broken, but it is handed on holding them (`contract.invariant.1`): returned, itself
-    /// or in another value, failed with, given to a call, a collection or a closure.
-    fn handed_on(&mut self, place: &Place, ty: &Ty) {
-        if self.asking || !self.own_struct(ty) {
-            return;
-        }
-        let range = self.cfg.span();
-        self.asking = true;
-        self.invariant(place.clone(), ty, range);
-        self.asking = false;
-    }
-
-    /// A call of `callee` with `args` is about to be made in a function of a struct's own
-    /// impls: each borrow of such a struct given to a function that is not of its impls is
-    /// of one whose invariants hold, as that function takes it to be
-    /// (`contract.invariant.1`).
-    fn lent_whole(&mut self, callee: &Callee, args: &[Operand], range: TextRange) {
-        if self.asking || self.own_fn().is_none() {
-            return;
-        }
-        for arg in args {
-            let (Operand::Copy(p) | Operand::Move(p)) = arg else {
-                continue;
-            };
-            if !p.projection.is_empty() {
-                continue;
-            }
-            // The borrows given: the argument, or the fields of the tuple a closure's call
-            // gives its arguments as.
-            let given: Vec<(Place, Ty)> = match self.cfg.local_ty(p.local) {
-                Ty::Ref(_, to) => vec![(Place::local(p.local).deref(), (*to).clone())],
-                Ty::Tuple(ts) => (ts.iter().enumerate())
-                    .filter_map(|(i, t)| match t {
-                        Ty::Ref(_, to) => Some((
-                            Place::local(p.local).field(i.fit::<u32>()).deref(),
-                            (**to).clone(),
-                        )),
-                        _ => None,
-                    })
-                    .collect(),
-                _ => continue,
-            };
-            for (place, to) in given {
-                self.lent_one(callee, place, &to, range);
-            }
-        }
-    }
-
-    /// [`Builder::lent_whole`] of one borrow given, of the `to` at `place`.
-    fn lent_one(&mut self, callee: &Callee, place: Place, to: &Ty, range: TextRange) {
-        if !self.own_struct(to) {
-            return;
-        }
-        let own = match callee {
-            Callee::Trait { args, .. } => args.first() == Some(to),
-            other => match self.items.fns[other.func()].container {
-                Container::Impl(k) => self.items.impls[k].self_ty.adt() == to.adt(),
-                _ => false,
-            },
-        };
-        if own {
-            return;
-        }
-        self.asking = true;
-        self.invariant(place, to, range);
-        self.asking = false;
     }
 
     /// Whether returning checks anything ([`Builder::ensures`]): the function has an

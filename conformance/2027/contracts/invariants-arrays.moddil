@@ -1,0 +1,221 @@
+// covers: contract.invariant.1
+
+// A struct's invariants are asked whatever way a part of it is reached and changed: through an
+// element of an array it holds as through a field.
+
+struct In {
+    x: int,
+    pair: (int, int),
+}
+
+impl In {
+    fn set(&mut self, n: int) {
+        self.x = n;
+    }
+}
+
+struct Row {
+    c: [int; 2],
+    invariant c[0] < 10,
+}
+
+fn row() -> Row {
+    Row { c: [1, 20] }
+}
+
+fn set(p: &mut int) {
+    *p = 50;
+}
+
+fn set_first(p: &mut [int]) {
+    p[0] = 50;
+}
+
+test "an element assigned" {
+    let mut s = row();
+    s.c[1] = 50;
+    s.c[0] = 5;
+    s.c[0] = 50;  //~ trap
+}
+
+test "an element changed by an operator" {
+    let mut s = row();
+    s.c[0] += 1;
+    s.c[0] += 50;  //~ trap
+}
+
+test "an element lent" {
+    let mut s = row();
+    set(&mut s.c[0]);  //~ trap
+}
+
+test "a part lent" {
+    let mut s = row();
+    set_first(&mut s.c[1..]);
+    set_first(&mut s.c[..]);  //~ trap
+}
+
+test "a method of the array" {
+    let mut s = row();
+    s.c.swap(0, 1);  //~ trap
+}
+
+test "an element replaced" {
+    let mut s = row();
+    replace(&mut s.c[0], 50);  //~ trap
+}
+
+test "in a closure" {
+    let mut s = row();
+    let mut g = || {
+        s.c[0] = 50;  //~ trap
+    };
+    g();
+}
+
+test "through a borrow of the struct" {
+    let mut s = row();
+    let r = &mut s;
+    r.c[0] = 50;  //~ trap
+}
+
+struct Ins {
+    c: [In; 2],
+    invariant c[0].x < 10,
+}
+
+fn ins() -> Ins {
+    Ins { c: [In { x: 1, pair: (1, 2) }, In { x: 1, pair: (1, 2) }] }
+}
+
+test "a field of an element" {
+    let mut s = ins();
+    s.c[0].pair.0 = 50;
+    s.c[1].x = 50;
+    s.c[0].x = 50;  //~ trap
+}
+
+test "a method of an element" {
+    let mut s = ins();
+    s.c[0].set(50);  //~ trap
+}
+
+struct Grid {
+    c: [[int; 2]; 2],
+    invariant c[0][0] < 10,
+}
+
+test "an element of an element" {
+    let mut s = Grid { c: [[1, 2], [1, 2]] };
+    set_first(&mut s.c[1][..]);
+    set_first(&mut s.c[0][..]);  //~ trap
+}
+
+struct Mixed {
+    c: (int, [int; 2]),
+    invariant c.1[0] < 10,
+}
+
+test "an element of a tuple's array" {
+    let mut s = Mixed { c: (1, [1, 2]) };
+    s.c.1[0] += 50;  //~ trap
+}
+
+view Cursor {
+    of: &[int],
+    at: [int; 1],
+    invariant at[0] < of.len(),
+}
+
+test "a view's array" {
+    let v = [1, 2, 3];
+    let mut s = Cursor { of: &v[..], at: [1] };
+    s.at[0] = 2;
+    s.at[0] = 50;  //~ trap
+}
+
+struct Maybe {
+    c: [Option<int>; 1],
+    invariant c[0].is_some(),
+}
+
+test "an enum in an array" {
+    let mut s = Maybe { c: [Some(1)] };
+    s.c[0] = Some(2);
+    s.c[0] = None;  //~ trap
+}
+
+struct Lists {
+    c: [Vec<int>; 1],
+    invariant c[0][0] < 10,
+}
+
+test "an element of a `Vec` in an array" {
+    let v: Vec<int> = [1];
+    let mut s = Lists { c: [v] };
+    s.c[0].push(50);
+    s.c[0][0] = 50;  //~ trap
+}
+
+struct Boxed {
+    b: Box<int>,
+    invariant **b < 10,
+}
+
+test "what a box holds" {
+    let mut s = Boxed { b: Box::new(1) };
+    *s.b = 2;
+    *s.b = 50;  //~ trap
+}
+
+// The struct with the array, and the element's own.
+struct Small {
+    a: int,
+    invariant a < 10,
+}
+
+impl Small {
+    fn up(&mut self) {
+        self.a += 1;
+    }
+}
+
+struct Smalls {
+    c: [Small; 1],
+    invariant c[0].a < 5,
+}
+
+test "an element with invariants of its own" {
+    let mut s = Smalls { c: [Small { a: 3 }] };
+    s.c[0].up();
+    s.c[0].a  // => 4
+    ;
+    s.c[0].up();  //~ trap
+}
+
+// A refined array, in a struct with invariants: the predicate too, whichever is broken.
+type Led = [int; 2] where self[0] != 0;
+
+struct Kept {
+    led: Led,
+    invariant led[1] < 10,
+}
+
+fn zero(p: &mut int) {
+    *p = 0;
+}
+
+fn kept() -> Kept {
+    Kept { led: Led::new([1, 2]) ?! "not zero" }
+}
+
+test "an element of a refined array, its predicate" {
+    let mut s = kept();
+    s.led[0] = 5;
+    zero(&mut s.led[0]);  //~ trap
+}
+
+test "an element of a refined array, the struct's invariant" {
+    let mut s = kept();
+    s.led[1] = 50;  //~ trap
+}

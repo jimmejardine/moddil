@@ -13,15 +13,71 @@
 //! its own impls, a field of it lent by `&mut` is checked when the call returns, and a call
 //! of one of its own functions that is lent the struct checks it when it returns. So the
 //! same borrows and calls are reported for it, and a pattern that binds a field of it by a
-//! `&mut` borrow, which no call is lent.
+//! `&mut` borrow, which no call is lent. In a function of its own impls only the structs the
+//! function holds ([`own_structs`]) are free of that; one reached any other way, and any in a
+//! closure, is as it is outside.
 
 use std::collections::HashSet;
 
 use super::Inference;
-use crate::hir::{Body, ExprId, ExprKind, FmtPiece, PatId, PatKind, Stmt};
+use crate::hir::{Body, ExprId, ExprKind, FmtPiece, LocalId, PatId, PatKind, Stmt};
 use crate::items::{Container, ItemTree};
 use crate::traits::Solver;
-use crate::{AdtId, Callee, Code, Diagnostic, LangTrait, ParamId, Ty};
+use crate::{Callee, Code, Diagnostic, LangTrait, ParamId, Ty};
+
+/// The structs a function of a struct's own impls holds, which it may leave with their
+/// invariants broken while it runs (`contract.invariant.1`): the locals of its body that are
+/// one, or are parameters that borrow one (`self`, `s: &mut S`, `mut s: S`). The struct is the
+/// local's own value, or what the parameter borrows, and nothing reached from there: an
+/// element, what is in an `Option`, another struct's field or what a view borrows is not held,
+/// nor is anything in a closure's body, whose locals are to be left out. `local` gives each
+/// local's type. Of a function of no struct's impls, none.
+///
+/// What is held is known, so the builder of its MIR can ask it wherever it is used whole, and
+/// no list of the ways out of the function is needed (`moddil_mir`'s `build::own`).
+pub fn own_structs(
+    items: &ItemTree,
+    body: &Body,
+    owner: crate::Item,
+    local: &dyn Fn(LocalId) -> Ty,
+) -> Vec<LocalId> {
+    let crate::Item::Fn(f) = owner else {
+        return Vec::new();
+    };
+    let Container::Impl(k) = items.fns[f].container else {
+        return Vec::new();
+    };
+    let Some(own) = items.impls[k].self_ty.adt() else {
+        return Vec::new();
+    };
+    if !items.has_invariants(own) {
+        return Vec::new();
+    }
+    (body.locals.iter())
+        .map(|(l, _)| l)
+        .filter(|&l| match local(l) {
+            Ty::Ref(_, t) => t.adt() == Some(own) && body.params.contains(&l),
+            t => t.adt() == Some(own),
+        })
+        .collect()
+}
+
+/// The expressions written in a closure's body, in the body given.
+fn in_closures(body: &Body) -> HashSet<ExprId> {
+    let mut found = HashSet::new();
+    let mut todo: Vec<ExprId> = (body.exprs.iter())
+        .filter_map(|(_, x)| match x.kind {
+            ExprKind::Closure { body, .. } => Some(body),
+            _ => None,
+        })
+        .collect();
+    while let Some(e) = todo.pop() {
+        if found.insert(e) {
+            todo.extend(body.exprs[e].kind.parts());
+        }
+    }
+    found
+}
 
 /// The diagnostics for the body's borrows of refined values as their bases that could outlive
 /// the check of the call they are lent to.
@@ -32,19 +88,16 @@ pub(super) fn check(
     solver: &mut Solver,
     owner: crate::Item,
 ) -> Vec<Diagnostic> {
-    // The struct whose own impl the body is in, which may break its invariants for a while.
-    let own = match owner {
-        crate::Item::Fn(f) => match items.fns[f].container {
-            Container::Impl(k) => items.impls[k].self_ty.adt(),
-            _ => None,
-        },
-        _ => None,
-    };
+    let own = own_structs(items, body, owner, &|l| out.local(l));
     let mut cx = Lent {
         items,
         body,
         out,
         solver,
+        in_closures: match own.is_empty() {
+            true => HashSet::new(),
+            false => in_closures(body),
+        },
         own,
         args: HashSet::new(),
         found: Vec::new(),
@@ -82,8 +135,10 @@ struct Lent<'a, 'b> {
     body: &'a Body,
     out: &'a Inference,
     solver: &'a mut Solver<'b>,
-    /// The struct whose own impl the body is in, if it is in one.
-    own: Option<AdtId>,
+    /// The locals that are structs the body's function may leave broken ([`own_structs`]).
+    own: Vec<LocalId>,
+    /// The expressions in closures, if there are such locals: none is held there.
+    in_closures: HashSet<ExprId>,
     /// The arguments of the calls of functions, methods and closures: where a `&mut` borrow
     /// may be lent.
     args: HashSet<ExprId>,
@@ -170,16 +225,17 @@ impl Lent<'_, '_> {
                             _ => None,
                         }
                     });
-                    (target.and_then(|t| self.as_base(callee, 0, &t)))
+                    (target.and_then(|t| self.as_base(callee, 0, &t, None)))
                         .or_else(|| matches!(place, Ty::Refined(..)).then_some(place.clone()))
                         .or_else(|| self.inside(r))
                 } else {
-                    self.as_base(callee, 0, &place).or_else(|| self.inside(r))
+                    self.as_base(callee, 0, &place, Some(r))
+                        .or_else(|| self.inside(r))
                 };
                 receiver_lent = found.is_some();
                 as_borrows &= !receiver_lent || matches!(declared(0), Some(Ty::Ref(true, _)));
                 if found.is_none()
-                    && let Some(of) = self.maybe_own(callee, 0, &place)
+                    && let Some(of) = self.maybe_own(callee, 0, &place, Some(r))
                 {
                     soft = soft.or(Some(of));
                     receiver_lent = true;
@@ -223,9 +279,10 @@ impl Lent<'_, '_> {
                     continue;
                 }
             };
-            let found = self.as_base(callee, k, &place).or(inside);
+            let at = Some(self.borrowed_at(a));
+            let found = self.as_base(callee, k, &place, at).or(inside);
             if found.is_none()
-                && let Some(of) = self.maybe_own(callee, k, &place)
+                && let Some(of) = self.maybe_own(callee, k, &place, at)
             {
                 soft = soft.or(Some(of));
                 continue;
@@ -382,6 +439,7 @@ impl Lent<'_, '_> {
         // pattern that matches one, and those that match a part of one where it is (`match g.r
         // { … }`).
         let mut parts: Vec<(PatId, Ty)> = Vec::new();
+        let held = self.held_pats();
         for (p, x) in body.pats.iter() {
             let inner: Vec<PatId> = match &x.kind {
                 PatKind::Adt { fields, .. } => fields.iter().map(|&(_, q)| q).collect(),
@@ -395,7 +453,7 @@ impl Lent<'_, '_> {
                 Ty::Ref(_, t) => (*t).clone(),
                 t => t,
             };
-            if matches!(of, Ty::Refined(..)) || self.guarded(&of) {
+            if matches!(of, Ty::Refined(..)) || (!held.contains(&p) && self.guarded(&of, None)) {
                 parts.extend(inner.into_iter().map(|q| (q, of.clone())));
             }
         }
@@ -456,8 +514,12 @@ impl Lent<'_, '_> {
     /// that gives back a `&mut` borrow of a struct it was lent: the borrow would outlive the
     /// check made where the function returns.
     fn own_result(&mut self, owner: crate::Item) {
-        let (crate::Item::Fn(f), Some(own)) = (owner, self.own) else {
+        let (crate::Item::Fn(f), Some(&one)) = (owner, self.own.first()) else {
             return;
+        };
+        let own = match self.out.local(one) {
+            Ty::Ref(_, t) => t.adt(),
+            t => t.adt(),
         };
         let sig = &self.items.fns[f];
         if !(sig.ret_lends || self.items.holds_mut_borrow(&sig.ret)) {
@@ -467,15 +529,11 @@ impl Lent<'_, '_> {
             .ret_from
             .iter()
             .find_map(|&k| match &sig.params.get(k as usize)?.ty {
-                Ty::Ref(true, t) if t.adt() == Some(own) => Some((**t).clone()),
+                Ty::Ref(true, t) if t.adt() == own => Some((**t).clone()),
                 _ => None,
             });
         let Some(of) = from else { return };
-        // Its invariants, asked as of any struct that is not the body's own.
-        self.own = None;
-        let has = self.guarded(&of);
-        self.own = Some(own);
-        if has {
+        if self.guarded(&of, None) {
             self.found.push(Diagnostic::error(
                 Code::E0322,
                 sig.ret_range.unwrap_or(sig.name_range),
@@ -489,17 +547,74 @@ impl Lent<'_, '_> {
         }
     }
 
-    /// Whether `ty` is a struct with invariants whose own impl the body is not in: one that
-    /// is checked where code like this changes it (`contract.invariant.1`).
-    fn guarded(&mut self, ty: &Ty) -> bool {
-        let Ty::Adt(a, ..) = ty else { return false };
-        if self.own == Some(*a) {
+    /// Whether `ty`, the type of what the expression `at` is or borrows, is a struct with
+    /// invariants that is checked where code like this changes it (`contract.invariant.1`):
+    /// one the body's function does not hold.
+    fn guarded(&mut self, ty: &Ty, at: Option<ExprId>) -> bool {
+        if !matches!(ty, Ty::Adt(..)) || at.is_some_and(|e| self.held(e)) {
             return false;
         }
         let Some(tr) = self.items.lang_ref(LangTrait::Invariant) else {
             return false;
         };
         matches!(self.solver.implements(ty, &tr), crate::Answer::Yes(_))
+    }
+
+    /// Whether the expression `e` is a struct the body's function holds ([`own_structs`]), or the
+    /// borrow of one that a parameter is.
+    fn held(&self, e: ExprId) -> bool {
+        let of = match self.body.exprs[e].kind {
+            ExprKind::Deref(x) => x,
+            _ => e,
+        };
+        matches!(self.body.exprs[of].kind, ExprKind::Local(l) if self.own.contains(&l))
+            && !self.in_closures.contains(&e)
+    }
+
+    /// The patterns that match a struct the body's function holds, itself.
+    fn held_pats(&self) -> HashSet<PatId> {
+        let body = self.body;
+        let mut todo: Vec<PatId> = (body.param_pats.iter())
+            .filter(|(l, _)| self.own.contains(l))
+            .map(|&(_, p)| p)
+            .collect();
+        for (_, x) in body.exprs.iter() {
+            match &x.kind {
+                ExprKind::Match { scrutinee, arms } if self.held(*scrutinee) => {
+                    todo.extend(arms.iter().map(|a| a.pat));
+                }
+                &ExprKind::Let { pat, init } if self.held(init) => todo.push(pat),
+                ExprKind::Block { stmts, .. } => {
+                    todo.extend(stmts.iter().filter_map(|s| match *s {
+                        Stmt::Let {
+                            pat,
+                            init: Some(init),
+                            ..
+                        } if self.held(init) => Some(pat),
+                        _ => None,
+                    }));
+                }
+                _ => {}
+            }
+        }
+        let mut found = HashSet::new();
+        while let Some(p) = todo.pop() {
+            found.insert(p);
+            match &body.pats[p].kind {
+                PatKind::Or(pats) => todo.extend(pats),
+                &PatKind::Bind { sub: Some(p), .. } | &PatKind::Ref { pat: p, .. } => todo.push(p),
+                _ => {}
+            }
+        }
+        found
+    }
+
+    /// What argument `a` is a borrow of, as an expression: what it borrows, or itself.
+    fn borrowed_at(&self, a: ExprId) -> ExprId {
+        match self.body.exprs[a].kind {
+            ExprKind::Ref { expr, .. } => expr,
+            _ => a,
+        }
     }
 
     /// What argument `a` borrows by `&mut`, if it is such a borrow: the type of the place, and
@@ -599,16 +714,22 @@ impl Lent<'_, '_> {
     /// parameter's type is a type parameter with a bound, whose trait's functions are the
     /// struct's own; or `place` is a `dyn` value of a trait that such a struct, not the
     /// body's own, has an impl of.
-    fn maybe_own(&mut self, callee: &Callee, k: usize, place: &Ty) -> Option<Ty> {
+    fn maybe_own(
+        &mut self,
+        callee: &Callee,
+        k: usize,
+        place: &Ty,
+        at: Option<ExprId>,
+    ) -> Option<Ty> {
         if let Ty::Dyn(tr, _) = place {
             let items = self.items;
             let of = (items.impls.iter())
                 .filter(|i| i.trait_ref.as_ref().is_some_and(|t| t.trait_ == tr.trait_))
                 .map(|i| i.self_ty.clone())
-                .find(|t| self.guarded(t));
+                .find(|t| self.guarded(t, None));
             return of;
         }
-        if !self.guarded(place) {
+        if !self.guarded(place, at) {
             return None;
         }
         let sig = &self.items.fns[callee.func()];
@@ -667,7 +788,7 @@ impl Lent<'_, '_> {
     /// The refined type `place`, if a call of `callee` that is given a `&mut` borrow of a
     /// value of it for parameter `k` takes it as its base: the parameter's type is another,
     /// or the function is one of a trait the refinement has from its base (`refine.base.2`).
-    fn as_base(&mut self, callee: &Callee, k: usize, place: &Ty) -> Option<Ty> {
+    fn as_base(&mut self, callee: &Callee, k: usize, place: &Ty, at: Option<ExprId>) -> Option<Ty> {
         // A struct with invariants lent to a function of its own impls, which may give back
         // or hand on a borrow of a field as this body may not.
         if let Ty::Adt(a, ..) = place {
@@ -681,7 +802,7 @@ impl Lent<'_, '_> {
                 _ => false,
             };
             let lent = matches!(sig.params.get(k).map(|p| &p.ty), Some(Ty::Ref(true, _)));
-            return (own && lent && self.guarded(place)).then(|| place.clone());
+            return (own && lent && self.guarded(place, at)).then(|| place.clone());
         }
         let Ty::Refined(..) = place else { return None };
         let sig = &self.items.fns[callee.func()];
@@ -758,11 +879,11 @@ impl Lent<'_, '_> {
             }
             ExprKind::Field { base, .. } => {
                 // The struct the field is of, reached through `Deref` or not.
-                let of = match self.out.field_deref(e) {
-                    Some((_, t)) => whole(t.clone()),
-                    None => whole(self.out.expr(base)),
+                let (of, at) = match self.out.field_deref(e) {
+                    Some((_, t)) => (whole(t.clone()), None),
+                    None => (whole(self.out.expr(base)), Some(base)),
                 };
-                if self.guarded(&of) {
+                if self.guarded(&of, at) {
                     return Some(of);
                 }
                 (base, whole(self.out.expr(base)))

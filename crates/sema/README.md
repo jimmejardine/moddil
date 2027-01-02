@@ -40,6 +40,10 @@ into the typed HIR and the diagnostics of everything wrong with it, as Salsa que
   members') only where all a bound on the trait says holds of it too: the supertraits, the
   associated types' bounds and what they fix (`Solver::unmet` in `src/traits.rs`):
   `conformance/2027/refinements/not-inherited-implied-errors.moddil`.
+- Which structs a function of a struct's own impls may leave broken is one answer, `own_structs` in
+  `src/check/lent.rs`: the check of `&mut` borrows that could outlive a check
+  (`contract.invariant.2`) and the builder of MIR, which asks them, both read it
+  (`conformance/2027/contracts/invariants-own-errors.moddil`).
 - A diagnostic's code is one of `CODES`, and each has a test under `conformance/2027` that expects
   it.
 

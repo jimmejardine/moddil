@@ -1,0 +1,21 @@
+// covers: contract.invariant.1
+
+// A parameter given another struct leaves the one it borrowed, which is asked there: a borrow of
+// a field that is used after that could break it unasked.
+
+struct Span {
+    lo: int,
+    hi: int,
+    invariant lo <= hi,
+}
+
+impl Span {
+    fn moved(mut s: &mut Span, t: &mut Span) {
+        let r = &mut s.lo;
+        s = t;  //~ E0305
+        *r = 99;
+        s.lo = 0;
+    }
+}
+
+fn main() {}

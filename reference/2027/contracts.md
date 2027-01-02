@@ -40,22 +40,35 @@ and pure as a contract is (**contract.2**; E1102).
 They are checked, in order, after a struct literal makes one (wherever it is written), and when a
 function of its impls is left, of each struct of that type it was lent by `&mut` (`self`, for a
 method taking `&mut self`, and any other such parameter: `Span::set(&mut s, 5)`); one that is
-`false` traps, `invariant broken`, at the literal or at the function's name. Outside the functions of the
-struct's impls, a field changed in place checks them too, at the change: assigned (`p.lo = 5`,
-`p.lo += 1`), a part of it written (`p.items[0] = 5`), or it or a part of it lent by `&mut` to a
-call (`grow(&mut p.items)`, `p.items.push(x)`, `set(&mut p.items[0], 5)`), checked when
-the call returns. Each struct the field is reached through by the fields written is checked,
-innermost first (`r.span.lo = 10` checks `r.span`, then `r`); one reached through a borrow
-(`r.lo`, `r` a `&mut Span`) checks what the borrow points to, and the struct that was lent it is
+`false` traps, `invariant broken`, at the literal or at the function's name. Anywhere else, a part
+of a struct changed in place checks them too, at the change: a field assigned (`p.lo = 5`,
+`p.lo += 1`), a part of one written (`p.items[0] = 5`), or a field or a part of it lent by `&mut` to
+a call (`grow(&mut p.items)`, `p.items.push(x)`, `set(&mut p.items[0], 5)`), checked when
+the call returns. Each struct the changed place is a part of is checked, innermost first, whatever
+it is reached through, a field, an element, what an `Option` holds or a box (`r.span.lo = 10` checks
+`r.span`, then `r`; `r.spans[i].lo = 10` checks `r.spans[i]`, then `r`), as each refined value is
+(**refine.base.3**); one reached through a borrow (`r.lo`, `r` a `&mut Span`) checks what the
+borrow points to, and the struct that was lent it is
 checked when the call it was lent to returns. A field a pattern took out and a guard that fails
 gives back is a field changed, where its name is bound `mut`: the struct is checked when it has
-all its fields again, at the guard. A function of the struct's own impls may break them
-while it runs: they are checked when it is left. It breaks them in place only: where it moves
-or copies a struct of that type whole, the struct is checked there first, so one it returns
-(itself, or in a tuple, an `Option` or any other value), fails with, or gives to a call, a
-collection or a closure holds them; and so is one it lends, by `&` or `&mut`, to a function
-that is not of the struct's impls, which takes it to hold them (`log(self)`), checked before
-the call.
+all its fields again, at the guard.
+
+A function of the struct's own impls (of a trait's impl for it too) may break them while it runs, in
+the structs it **holds** and no others: a struct that is one of its locals (`let mut s = self;`), and
+the one a parameter borrows (`self`, `s: &mut Span`). Any other struct of the type is changed there
+as it is anywhere: an element (`v[0].lo = 99`, `v` a `&mut Vec<Span>`), the value in an `Option`, a
+tuple or another struct's field, what a view or a local of another name borrows, and everything
+in the body of a closure. So a broken struct is one the function can name, and it is seen by other
+code only if the function uses it whole. It is checked before each such use: before it is moved or
+copied (returned, itself or in another value, failed with, given to a call or a collection, assigned),
+before it is borrowed, by `&` or `&mut`, or its parameter's borrow is used as a value (`Some(&*self)`,
+a capture, a `dyn` borrow, `let me = &*self;`, an argument of a function of other code, of a closure
+or of a trait's default method), and before its parameter is assigned another borrow. What is changed
+through a borrow taken of it is checked at each change. One use checks nothing: the borrow given to
+a call, by its name, of a function one of the struct's impls defines (`self.grow()`, `Span::set(self,
+5)`), which is again a function that holds the struct and knows it may be broken; but the clone of a
+struct that is `Copy` copies it, and is checked first. A part of it is used as it is (`self.lo`, `&mut
+self.items`).
 
 What a function of its impls was lent, and what a call was lent a field of, is checked however
 the function or the call is left, as a refined value is (**refine.base.3**): where it returns,
@@ -65,9 +78,10 @@ there is a trap while unwinding, which ends the program (**task.cancel.2**). An 
 in an isolated scope too (**task.isolate.1**): the struct may live outside the scope, and would
 be left with its invariant broken.
 
-**contract.invariant.2** Outside the functions of its impls, nothing keeps a `&mut` borrow of a
-field of a struct with invariants past the check (E0322), as nothing does of a part of a refined
-value (**refine.base.3**):
+**contract.invariant.2** Of a struct with invariants that the function does not hold
+(**contract.invariant.1**), which outside the functions of its impls is every one, nothing keeps a
+`&mut` borrow of a field past the check (E0322), as nothing does of a part of a refined value
+(**refine.base.3**):
 
 - a `&mut` borrow of a field, or of a part of one, is an argument of a call and nothing else
   (`let r = &mut p.lo;` is the error);
@@ -83,7 +97,9 @@ value (**refine.base.3**):
 
 And no function of its impls gives back a `&mut` borrow of a struct of that type it was lent
 (`fn lo_mut(&mut self) -> &mut int`, or a view that holds one; E0322, at its result type): it
-gives a value back, or takes a closure that changes the field.
+gives a value back, or takes a closure that changes the field. Inside the function such a borrow of
+a struct it holds is free (`let lo = &mut self.lo;`): the struct is checked before it is used whole
+and where the function is left, and no borrow of a field may be in use there (E0305).
 
 **contract.invariant.3** An invariant gives the same answer for the same struct, whenever and
 wherever it is asked, as a refinement's predicate does (**refine.pure.1**): what its calls may

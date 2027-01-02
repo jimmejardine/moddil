@@ -57,20 +57,6 @@ interpreter runs it. `err.set.1` makes it E0508 at the call, as it is for a seco
 generic error. So too for a set in a signature's types (`Option<E | Low>`). `error_type` in
 `collect/sigs.rs` lets a type parameter by, and nothing asks again once it is known.
 
-**P200. Safe code breaks a struct's invariant** (`crates/mir` `build/`, `crates/sema`
-`check/lent.rs`; M). Found by a review of P135, January 2027; each on every runner.
-- An element of an array field is changed and nothing is asked: `struct S { c: [int; 2], invariant
-  c[0] < 10 }`, then `s.c[0] = 50;`, `set(&mut s.c[0])` or `s.c[0].x = 50`. `structs_of`
-  (`build/exprs.rs`) walks a place back and stops at the first projection that is no field.
-- A function of the struct's own impls may break it while it runs (`contract.invariant.1`), and the
-  broken struct gets out where the checks that pay for that do not look (`own_lent`, `handed_on`,
-  `lent_whole`, `lent_one` in `build/mod.rs`, `own_result`):
-  - it is inside something else: `fn via(v: &mut Vec<Span>) { v[0].lo = 99; }`, a field, an
-    `Option`, a tuple, a view that holds `&mut Span`, and a `&mut` borrow of its field given back;
-  - a closure written there changes it, gives it, or is lent it by other code;
-  - a shared borrow is handed on inside another value: `Some(&*self)`, `[&*self]`, a capture;
-  - a trait's default method is called, which is not the struct's own code.
-
 **P203. A refined literal is asked its predicate as a debug build is** (`crates/sema`; S). In a
 release build too: with `const fn p(n: int) -> bool { if const target.debug { n > 3 } else { n < 3
 } }` and `type X = int where p(self);`, `let x: X = 5;` is accepted and does not hold in a release
@@ -1023,7 +1009,7 @@ pass that removes proven checks does not use or do:
 - A refinement's predicate as a fact by a place's type (a parameter, a call's result, a field,
   an element): it waits for the review of refined values (P135).
 - A struct's invariant, which is to hold of a struct outside the functions of its impls
-  (`contract.invariant.1`, `contract.invariant.2`), and does not yet (P200).
+  (`contract.invariant.1`, `contract.invariant.2`): it waits for that review too.
 - A predicate with a call (`self.len()`, a `const fn`), checked arithmetic or a division; a
   base wider than 64 bits; generic code after `refine.base.2`'s check.
 - A small body put into its caller loses its marks, and marks taken out leave empty blocks and

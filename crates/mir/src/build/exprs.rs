@@ -936,9 +936,7 @@ impl Builder<'_> {
                 place
             }
         };
-        // A field changed in place: the invariants of the structs it is in
-        // (`contract.invariant.1`).
-        self.changed_in_place(&changed, range);
+        // What it is a part of is asked again (`contract.invariant.1`, `refine.base.3`).
         self.written_in_place(&changed, range);
         self.cfg
             .assign(dest, Rvalue::Use(Operand::Const(Const::Unit)));
@@ -1194,57 +1192,6 @@ impl Builder<'_> {
         }
         let range = self.range(e);
         self.call_into(Some(e), callee, Place::local(dest), args, range);
-    }
-
-    /// `place` has been changed in place: if it is a field, each struct it is a field of, through
-    /// the fields it ends in (`r.span.lo`: `r.span`, then `r`), that has invariants checks them,
-    /// unless this is a method of that struct's own impls, which may break them for a while
-    /// (`contract.invariant.1`).
-    fn changed_in_place(&mut self, place: &Place, range: TextRange) {
-        for (ty, parent) in self.structs_of(place) {
-            self.invariant(parent, &ty, range);
-        }
-    }
-
-    /// The structs with invariants `place` is a field of, through the fields it ends in,
-    /// innermost first, each with its type: not the struct whose own impl's function is
-    /// being built, which is asked when that is left, unless the place is a refined one of it
-    /// (`type Q = P where …`), which is not.
-    fn structs_of(&mut self, place: &Place) -> Vec<(Ty, Place)> {
-        let mut found = Vec::new();
-        // Whether `place` is reached from here by fields alone.
-        let mut fields = true;
-        for k in (0..place.projection.len()).rev() {
-            fields &= matches!(place.projection[k], crate::Projection::Field(_));
-            let parent = Place {
-                local: place.local,
-                projection: place.projection[..k].to_vec(),
-            };
-            let of = self.cfg.place_ty(self.items, &parent);
-            let ty = self.items.plain(&of);
-            let Ty::Adt(adt, ..) = &ty else { continue };
-            // A refined struct is asked whatever way the place is reached (`q.items[0].n`), as
-            // its predicate is.
-            if of == ty && (!fields || self.own_method_of(*adt)) {
-                continue;
-            }
-            if !self.has_invariant(&ty) {
-                continue;
-            }
-            found.push((ty, parent));
-        }
-        found
-    }
-
-    /// Whether the body being built is a method of an impl of struct `adt`.
-    pub(super) fn own_method_of(&self, adt: AdtId) -> bool {
-        let Item::Fn(f) = self.base else {
-            return false;
-        };
-        match self.items.fns[f].container {
-            Container::Impl(k) => self.items.impls[k].self_ty.adt() == Some(adt),
-            _ => false,
-        }
     }
 
     /// `&s[a..b]` of text, `s` a `str` or a `String` (through borrows): `s.between(a, b)`, with
@@ -2103,7 +2050,6 @@ impl Builder<'_> {
         let name = fn_name(self.items, callee.func());
         let dest_taint = dest.clone();
         let mut args = args;
-        self.lent_whole(&callee, &args, range);
         let inherited = self.inherited(&callee, &mut args);
         let mut lent = self.lent_as_base(&callee, &mut args);
         let placing = std::mem::take(&mut self.placing);
@@ -2294,25 +2240,15 @@ impl Builder<'_> {
                     of
                 }
             };
-            for n in (0..=of.projection.len()).rev() {
-                let part = Place {
-                    local: of.local,
-                    projection: of.projection[..n].to_vec(),
-                };
-                let ty = self.solver.deep(&self.cfg.place_ty(items, &part));
-                if !matches!(ty, Ty::Refined(..)) {
-                    continue;
-                }
-                // Lent as what it is, the function keeps it so.
-                let whole = n == of.projection.len();
-                if whole && matches!(param, Some(Ty::Ref(_, t)) if **t == ty) {
-                    continue;
-                }
-                lent.push((ty, part));
+            // All of a refined value, if the function takes it as less than it is: lent as what
+            // it is, the function keeps it so.
+            let ty = self.solver.deep(&self.cfg.place_ty(items, &of));
+            if matches!(ty, Ty::Refined(..)) && !matches!(param, Some(Ty::Ref(_, t)) if **t == ty) {
+                lent.push((ty, of.clone()));
             }
-            // A field given by `&mut` (`p.items.push(x)`, `grow(&mut p.items)`) is changed
-            // in place by the call: its structs' invariants (`contract.invariant.1`).
-            lent.extend(self.structs_of(&of));
+            // And what it is a part of, which the call changes in place (`p.items.push(x)`,
+            // `grow(&mut p.items)`).
+            lent.extend(self.holders(&of, false));
             if let Some(on) = self.lent_on.get(&of.local) {
                 lent.extend(on.iter().cloned());
             }
@@ -2320,21 +2256,12 @@ impl Builder<'_> {
         lent
     }
 
-    /// The value at `place` has been written in place (`v[i] = x`): each refined value it is
-    /// a part of, innermost first, and each one a borrow it is reached through was lent, is
-    /// asked its predicate (`refine.base.3`).
+    /// The value at `place` has been written in place (`v[i] = x`, `p.lo += 1`): each refined
+    /// value and each struct with invariants it is a part of, innermost first, and each one a
+    /// borrow it is reached through was lent, is asked again (`refine.base.3`,
+    /// `contract.invariant.1`).
     fn written_in_place(&mut self, place: &Place, range: TextRange) {
-        let mut lent = Vec::new();
-        for n in (0..place.projection.len()).rev() {
-            let part = Place {
-                local: place.local,
-                projection: place.projection[..n].to_vec(),
-            };
-            let ty = self.solver.deep(&self.cfg.place_ty(self.items, &part));
-            if matches!(ty, Ty::Refined(..)) {
-                lent.push((ty, part));
-            }
-        }
+        let mut lent = self.holders(place, false);
         if let Some(on) = self.lent_on.get(&place.local) {
             lent.extend(on.iter().cloned());
         }
@@ -2345,37 +2272,11 @@ impl Builder<'_> {
     /// each refined value and each struct with invariants it is, or is a part of, is asked
     /// again, innermost first, but one that a place of `missing` is still moved out of.
     pub(super) fn put_back(&mut self, place: &Place, missing: &[&Place], range: TextRange) {
-        for n in (0..=place.projection.len()).rev() {
-            // A value seen as one of its variants is asked as what it is.
-            if n > 0 && matches!(place.projection[n - 1], crate::Projection::Downcast(_)) {
-                continue;
-            }
-            let whole = Place {
-                local: place.local,
-                projection: place.projection[..n].to_vec(),
-            };
-            if missing.iter().any(|p| inside(p, &whole)) {
-                return;
-            }
-            self.ask_again(whole, range);
-        }
-    }
-
-    /// Asks the value at `place`, which may have been changed, what its type says of it: its
-    /// predicate, and that of each refinement under it, or its invariants (but those of the
-    /// struct whose own impl's function is being built, where it is not a refined one).
-    fn ask_again(&mut self, place: Place, range: TextRange) {
-        let ty = self.solver.deep(&self.cfg.place_ty(self.items, &place));
-        let base = self.items.plain(&ty);
-        if let Ty::Adt(adt, ..) = &base
-            && !(ty == base && self.own_method_of(*adt))
-            && self.has_invariant(&base)
-        {
-            self.invariant(place.clone(), &base, range);
-        }
-        if matches!(ty, Ty::Refined(..)) {
-            self.kept(&ty, vec![place], range);
-        }
+        let holders = self.holders(place, true);
+        let whole = (holders.into_iter())
+            .take_while(|(_, part)| !missing.iter().any(|p| inside(p, part)))
+            .collect();
+        self.kept_each(whole, range);
     }
 
     /// [`Builder::kept`] of each of `lent`, a place with its type.

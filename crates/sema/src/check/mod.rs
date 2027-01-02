@@ -50,6 +50,7 @@ pub use closures::{Capture, CaptureMode};
 pub use errors::Propagated;
 use finish::{Deferred, DeferredChecks, Obligation, Obligations};
 use hints::Hints;
+pub use lent::own_structs;
 pub(crate) use needs::show_effect;
 pub use needs::{Effects, Evidence, FnEffects, effects};
 use needs::{EvidenceMap, Mode, inferred};
