@@ -740,6 +740,13 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
         self.tasks[t].unwinding = true;
     }
 
+    /// Task `t`, which a trap in code run for another task has made unwind, is not in code of
+    /// its own that can: it unwinds where it next finds itself cancelled, as that trap's scope's
+    /// other tasks do.
+    pub fn unwinds_later(&mut self, t: usize) {
+        self.tasks[t].unwinding = false;
+    }
+
     /// Task `t`'s `Task` has been dropped: an error it ended with fails its scope, and a value
     /// it ended with is given back to be dropped.
     pub fn detach(&mut self, t: usize) -> Option<(D, V)> {

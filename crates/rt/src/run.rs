@@ -789,16 +789,19 @@ pub(crate) fn waiting(
     }
 }
 
-/// Drops each value with its glue, running the code outside the lock: 0, or the status of the
-/// first destructor that trapped (the rest then left).
+/// Drops each value with its glue, running the code outside the lock: 0, or the status of a
+/// destructor's trap. One that fails an isolated scope leaves the rest to be dropped as the task
+/// unwinds (`own.drop.trap.1`); one that ends the run leaves them.
 pub(crate) fn drop_all(dropped: Vec<(DropFn, Vec<u8>)>) -> u8 {
+    let mut trapped = 0;
     for (d, mut v) in dropped {
-        let status = baton::call_drop(d, v.as_mut_ptr());
-        if status != 0 {
-            return status.cast_unsigned();
+        match baton::call_drop(d, v.as_mut_ptr()).cast_unsigned() {
+            0 => {}
+            1 => return 1,
+            status => trapped = status,
         }
     }
-    0
+    trapped
 }
 
 /// Copies `v` to `to`.
@@ -852,9 +855,9 @@ pub(crate) fn run_task(c: &Arc<Ctx>, t: usize, spec: Start) {
     crate::allocs::begin_meter(spec.meter, spec.trace_id);
     c.deferred.open(t);
     let mut status = baton::call_code(&spec, out.as_mut_ptr().cast(), err.as_mut_ptr().cast());
-    // What other tasks queued to it is dropped as it ends: a trap there ends the run.
-    let dropped = c.deferred.close(t);
-    if dropped != 0 && status != 1 {
+    // What other tasks queued to it is dropped as it ends: a trap there ends the run, or has
+    // failed the isolated scope the task is in.
+    if c.deferred.close(t) == 1 {
         status = 1;
     }
     // SAFETY: the captures are the task's, given by `alloc`; it has ended.
@@ -884,7 +887,8 @@ pub(crate) fn run_task(c: &Arc<Ctx>, t: usize, spec: Start) {
         drop(s);
         let status = drop_all(dropped);
         s = c.lock();
-        if status != 0 {
+        // (Another status is a trap its isolated scope has failed with.)
+        if status == 1 {
             abort(c, &mut s);
             return;
         }
@@ -1221,13 +1225,20 @@ pub extern "C" fn drop_in(owner: i64, v: *mut u8, n: u64, drop: Option<DropFn>) 
 }
 
 /// Drops what other tasks queued to the running task, which has just resumed: 0, or 1 once a
-/// trap in a destructor has ended the run.
+/// trap in a destructor has ended the run. One that fails an isolated scope cancels the task, as
+/// the scope's others: it unwinds from where it waits.
 fn drain(c: &Ctx) -> u8 {
-    if c.deferred.drain(me()) == 0 {
-        return 0;
+    match c.deferred.drain(me()) {
+        0 => 0,
+        1 => {
+            abort(c, &mut c.lock());
+            1
+        }
+        _ => {
+            c.lock().sched.unwinds_later(me());
+            0
+        }
     }
-    abort(c, &mut c.lock());
-    1
 }
 
 /// The running task has its turn again: what other tasks queued to it is dropped, and the run's

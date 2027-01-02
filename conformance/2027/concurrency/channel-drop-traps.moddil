@@ -1,0 +1,49 @@
+// covers: own.drop.trap.1, task.isolate.1
+
+/// A value whose destructor traps where `n` is 2, and which holds an owner of `k`.
+struct Held {
+    n: int,
+    k: Rc<int>,
+}
+
+impl Drop for Held {
+    fn drop(self) {
+        assert(self.n != 2);
+    }
+}
+
+fn held(n: int, k: &Rc<int>) -> Held {
+    Held { n, k: k.share() }
+}
+
+test "a trap dropping a value left in a channel leaves the rest to be dropped" {
+    let k = 5.to_rc();
+    let (tx, rx) = channel::<Held>(4);
+    let r = try {
+        scope(|_| {
+            tx.send(held(1, &k)) ?! "room";
+            tx.send(held(2, &k)) ?! "room";
+            tx.send(held(3, &k)) ?! "room";
+            tx.send(held(4, &k)) ?! "room";
+            drop(rx);
+        }, isolate: true)?
+    };
+    r.is_err()  // => true
+    ;
+    Rc::strong_count(&k)  // => 1
+}
+
+test "so does one in a part of a value" {
+    let k = 5.to_rc();
+    let (tx, rx) = channel::<(Held, Held)>(4);
+    let r = try {
+        scope(|_| {
+            tx.send((held(1, &k), held(2, &k))) ?! "room";
+            tx.send((held(3, &k), held(4, &k))) ?! "room";
+            drop(rx);
+        }, isolate: true)?
+    };
+    r.is_err()  // => true
+    ;
+    Rc::strong_count(&k)  // => 1
+}

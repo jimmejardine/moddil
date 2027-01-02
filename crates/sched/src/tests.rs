@@ -331,3 +331,17 @@ fn a_task_waiting_out_of_sight_is_told_its_cancellation_once() {
     s.fail(0, Failure::Error(Vec::new()));
     assert_eq!(told.load(Ordering::SeqCst), 3);
 }
+
+/// A trap in what a task runs for another fails the isolated scope it is in, and the task, which
+/// was not unwinding, finds itself cancelled where it next waits.
+#[test]
+fn a_trap_in_what_a_task_runs_for_another_cancels_it() {
+    let mut s = Sched::new();
+    let scope = s.open_scope(0, true, -1);
+    let t = s.spawn(scope, true, None);
+    s.fail(scope, Failure::Trapped(()));
+    s.start_unwinding(t);
+    assert!(!s.cancelled(t));
+    s.unwinds_later(t);
+    assert!(s.cancelled(t) && !s.unwinding(t));
+}

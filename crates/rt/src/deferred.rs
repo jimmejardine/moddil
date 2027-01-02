@@ -13,7 +13,8 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::sys::baton::{self, DropFn};
+use crate::run::drop_all;
+use crate::sys::baton::DropFn;
 
 /// A value to drop, with its glue.
 type Value = (DropFn, Vec<u8>);
@@ -62,7 +63,7 @@ impl Deferred {
                 _ => return 0,
             };
             self.waiting.fetch_sub(values.len(), Ordering::Relaxed);
-            let status = drop_each(values);
+            let status = drop_all(values);
             if status != 0 {
                 return status;
             }
@@ -77,17 +78,6 @@ impl Deferred {
             return 0;
         };
         self.waiting.fetch_sub(values.len(), Ordering::Relaxed);
-        drop_each(values)
+        drop_all(values)
     }
-}
-
-/// Drops `values` in order: 0, or the status of the first trap (the rest are left).
-fn drop_each(values: Vec<Value>) -> u8 {
-    for (d, mut v) in values {
-        let status = baton::call_drop(d, v.as_mut_ptr());
-        if status != 0 {
-            return status.cast_unsigned();
-        }
-    }
-    0
 }

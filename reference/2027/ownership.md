@@ -71,7 +71,7 @@ It is run only by dropping: calling it is an error (E0412).
 the isolated scope it is in ([Concurrency](concurrency.md), **task.isolate.1**). The task then
 unwinds out of the destructor, and what was being dropped with the value is dropped still: the
 other fields of the value it is a field of, the other elements of its array or collection, whose
-storage is given back, and the other values of the block. So is a value on its way out of the
+storage is given back, the other values left in a channel, and the other values of the block. So is a value on its way out of the
 block: what the block gives or `return`s, and an error raised in it. Each is dropped once, and a
 `defer` of the block that ran before the trap does not run again. A trap in one of those, while the
 task unwinds, ends the program (**task.cancel.2**). A place assigned to holds the new value
