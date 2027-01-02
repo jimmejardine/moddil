@@ -556,6 +556,9 @@ pub enum FnKind {
         /// Whether this is `X::new`, or else `X::holds`, the predicate.
         new: bool,
     },
+    /// The hidden function of a struct with invariants, this one, that makes it of its fields'
+    /// values, or says which invariant they break (`comptime.template.new.1`).
+    Made(AdtId),
     /// A hidden function of a trait's method's contracts (`contract.trait.1`).
     Contract {
         /// The method.
@@ -852,6 +855,15 @@ impl FnSig {
         }
     }
 
+    /// For the hidden function that makes a struct with invariants of its fields' values: the
+    /// struct.
+    pub fn made(&self) -> Option<AdtId> {
+        match self.kind {
+            FnKind::Made(of) => Some(of),
+            _ => None,
+        }
+    }
+
     /// For a hidden function of a trait's method's contracts: the method, and which part.
     pub fn contract(&self) -> Option<(FnId, ContractPart)> {
         match self.kind {
@@ -975,6 +987,10 @@ pub struct AdtDef {
     pub attrs: Vec<AttrUse>,
     /// Its doc comment, as a template reads it (`comptime.template.doc.1`).
     pub doc: String,
+    /// For a struct with invariants: the hidden function that makes it of its fields' values, in
+    /// order, each a parameter, where its invariants hold of them (`comptime.template.new.1`):
+    /// `fn(A, B) -> Result<S, &str>`, the error the first they break, as written.
+    pub made: Option<FnId>,
 }
 
 /// A `dimension` item (`unit.dim.1`): a base dimension (`dimension Length;`), or a name for a

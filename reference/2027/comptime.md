@@ -267,6 +267,15 @@ is the default its type has from its base, made with the refinement's `new`: so 
 refinement. Of a refinement of a refinement that has its `Default` from its own base too, it is
 made with each one's `new`, the innermost first. Of any other field it is an error (E1007).
 
+**comptime.template.new.1** `t.new(t { … })` makes the template's struct where its invariants
+(**contract.invariant.1**) hold of the fields' values, and else says which does not: it is a
+`Result<Self, &str>`, `Ok` of the struct or `Err` of the first invariant they break, as it is
+written (`*lo <= *hi`). `t { … }` alone traps there. The struct is made only once they hold, so its
+`drop` does not run for values that break one; the values are dropped. Of a type with no invariants
+it is `Ok`. Its argument is a literal of `t` that gives each field once, in the order they are
+declared (`inline for f in fields(t) { [f]: e, }`), and the type is not linear (E1007). A derive
+that reads a value from outside the program, as `moddil/serde`'s `Deserialize` does, makes it so.
+
 **comptime.template.field.4** A template reads the attributes its derive function declares
 (**comptime.derive.reads.1**) on a reflected field `f`, and the same way on a reflected variant
 `v` (**comptime.template.variant.1**). The key is a string literal, one of the keys the

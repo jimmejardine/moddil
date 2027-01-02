@@ -397,10 +397,10 @@ not trust a refined place by its type. What is left, in this order:
 - **Trusting a refined place by its type**, and a struct's invariant, in the pass that removes
   checks ([Potential roadmap](#potential-roadmap), "Checks a condition proves"), once a review
   finds none.
-- Small faults the second review found:
-  - text from outside that breaks a struct's invariant traps in `serde`, which no isolated scope
-    takes, where one that breaks a refined field is a `DecodeError`: it should be one too, or a
-    program that reads what it is sent can be ended by it.
+- Input that breaks a struct's invariant still traps in `moddil/config` and `moddil/cli`, which no
+  isolated scope takes: their derives make the struct with `t { … }`, where `t.new(t { … })`
+  (`comptime.template.new.1`) gives the invariant broken, as `serde` uses it. `moddil/prop`'s
+  `Arbitrary` traps so too, where it should make another value.
 - What a built program does not say of a trap that `moddil run` does: the values of a failed
   `assert`'s parts (their types' tables and source would have to be in the program); and a C
   library (`moddil build --lib`) says only that a function called from C trapped, not which trap

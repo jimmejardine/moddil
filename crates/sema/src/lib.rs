@@ -359,6 +359,10 @@ pub fn reported_owners(db: &dyn Db, program: Program) -> Vec<Owner<'_>> {
         let file = match o.item(db) {
             Item::Fn(i) => {
                 let sig = &items.fns[i];
+                // What it asks is the struct's `__holds`, which is checked.
+                if sig.made().is_some() {
+                    return false;
+                }
                 // A method made from a derive function's template is checked for the type
                 // it was made for: if that is another mod's, what it finds (a refusal of
                 // that type) is not the template's mod's alone, and it is checked.

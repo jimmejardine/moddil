@@ -6,7 +6,10 @@ use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 
 use crate::derive;
-use crate::items::{AdtDef, AttrUse, Def, FieldDef, Generics, Shape, Src, VariantDef, Vis};
+use crate::items::{
+    AdtDef, AttrUse, Def, FieldDef, FnKind, FnSig, Generics, LangType, ParamSig, Shape, Src,
+    VariantDef, Vis,
+};
 use crate::resolve::{Scope, preds_of, resolve_type};
 use crate::{AdtId, Code, Diagnostic, Ty};
 
@@ -62,6 +65,7 @@ impl Collector<'_> {
             linear: node.token(K::LINEAR_KW).is_some(),
             attrs: Vec::new(),
             doc: super::attrs::doc_of(node),
+            made: None,
         });
     }
 
@@ -291,6 +295,42 @@ impl Collector<'_> {
         let def = &mut self.tree.adts[i];
         def.variants = variants;
         def.copy = copy;
+        if derive::invariants(node).next().is_some() {
+            self.made_fn(i, src, node);
+        }
+    }
+
+    /// The hidden function that makes the struct `i`, whose invariants `node` has, of its fields'
+    /// values (`comptime.template.new.1`).
+    fn made_fn(&mut self, i: AdtId, src: Src, node: &SyntaxNode) {
+        let def = &self.tree.adts[i];
+        let Some(result) = self.tree.lang(LangType::Result) else {
+            return;
+        };
+        let of = vec![def.ty(i), Ty::reference(false, Ty::Str)];
+        let ret = self.tree.adts[result].ty_with(result, of);
+        let params = (def.variants.iter().flat_map(|v| &v.fields))
+            .map(|f| ParamSig {
+                name: Some(f.name.clone()),
+                mutable: false,
+                range: def.name_range,
+                ty: f.ty.clone(),
+                destructures: false,
+                from: Vec::new(),
+            })
+            .collect();
+        let made = FnSig {
+            name_range: def.name_range,
+            node: node.text_range(),
+            params,
+            ret,
+            has_body: true,
+            kind: FnKind::Made(i),
+            generics: def.generics.clone(),
+            ..FnSig::free("new".to_string(), src, def.module, def.vis)
+        };
+        let f = self.tree.fns.push(made);
+        self.tree.adts[i].made = Some(f);
     }
 }
 

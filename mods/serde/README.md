@@ -17,7 +17,8 @@ TOML, CSV and CBOR.
 ## What must stay true
 
 - Reading is validation: a refined value is made with its refinement's `new`, and one that breaks it
-  is a `DecodeError`.
+  is a `DecodeError`; so are fields that break an invariant of their struct
+  (`tests/src/invariants.moddil`).
 - A type derives the traits once and is written in every format.
 - A key of `#[serde(…)]` written where it means nothing is refused when compiling.
 

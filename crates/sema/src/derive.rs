@@ -749,6 +749,15 @@ fn adt_impls(src: Src, node: &SyntaxNode, out: &mut Expansion) {
     }
 }
 
+/// The invariants of struct `node`, in order (`contract.invariant.1`).
+pub(crate) fn invariants(node: &SyntaxNode) -> impl Iterator<Item = ast::Expr> {
+    let body = node.child(K::STRUCT_BODY);
+    let all: Vec<SyntaxNode> = body.map_or(Vec::new(), |b| b.children().collect());
+    (all.into_iter())
+        .filter(|c| c.kind() == K::INVARIANT)
+        .filter_map(|c| c.children().find_map(ast::Expr::cast))
+}
+
 /// The impl of the prelude's `__Invariant` for struct `node`, named `name` with `generics`, if it
 /// has `invariant`s (`contract.invariant.1`): `__holds` binds each field by its name, borrowed,
 /// and is every invariant joined by `&&`.
@@ -758,10 +767,7 @@ fn invariant_impl(
     generics: &[(String, Option<String>)],
 ) -> Option<String> {
     let body = node.child(K::STRUCT_BODY)?;
-    let conds: Vec<String> = body
-        .children()
-        .filter(|c| c.kind() == K::INVARIANT)
-        .filter_map(|c| c.children().find_map(ast::Expr::cast))
+    let conds: Vec<String> = invariants(node)
         .map(|e| format!("({})", e.syntax().text()))
         .collect();
     if conds.is_empty() {

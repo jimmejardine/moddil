@@ -118,6 +118,7 @@ fn plain(sig: &FnSig, tree: &ItemTree) -> bool {
         && sig.control == 0
         && sig.origin.is_none()
         && sig.refine().is_none()
+        && sig.made().is_none()
         && sig.contract().is_none()
         && sig.select_part().is_none()
         && sig.deriver.is_none()

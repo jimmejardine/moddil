@@ -1,0 +1,142 @@
+// covers: comptime.template.new.1, contract.invariant.1
+
+// `t.new(t { … })` in a template: the struct, or the invariant its fields' values break.
+
+#[derive_by(read)]
+trait Read {
+    fn read(n: int) -> Result<Self, String>;
+}
+
+const fn read(t: type) -> Impl<Read> {
+    impl Read for t {
+        fn read(n: int) -> Result<Self, String> {
+            let made = t.new(t { inline for f in fields(t) { [f]: Made::made(n), } });
+            match made {
+                Ok(v)       => Ok(v),
+                Err(clause) => Err(fmt"{t.name}: {clause}"),
+            }
+        }
+    }
+}
+
+// A value made of a number, the next of it each time.
+trait Made {
+    fn made(n: int) -> Self;
+}
+
+impl Made for int {
+    fn made(n: int) -> int {
+        n
+    }
+}
+
+impl Made for String {
+    fn made(n: int) -> String {
+        fmt"{n}"
+    }
+}
+
+fn why<T>(r: Result<T, String>) -> String {
+    match r {
+        Ok(_)  => "made".to_string(),
+        Err(e) => e,
+    }
+}
+
+#[derive(Read)]
+struct Few {
+    n: int,
+    text: String,
+    invariant *n < 4,
+    invariant text.len() > Self::LEAST && *n != 2,
+}
+
+impl Few {
+    const LEAST: int = 1;
+}
+
+test "the first invariant broken is the error" {
+    why(Few::read(-3))  // => "made"
+    ;
+    why(Few::read(4))  // => "Few: *n < 4"
+    ;
+    why(Few::read(3))  // => "Few: text.len() > Self::LEAST && *n != 2"
+    ;
+    why(Few::read(2))  // => "Few: text.len() > Self::LEAST && *n != 2"
+}
+
+// One with no invariant is always made.
+#[derive(Read)]
+struct Any {
+    n: int,
+}
+
+test "one with no invariant" {
+    why(Any::read(-1))  // => "made"
+}
+
+impl<T> Made for Option<T> {
+    fn made(n: int) -> Option<T> {
+        None
+    }
+}
+
+impl Read for int {
+    fn read(n: int) -> Result<int, String> {
+        Ok(n)
+    }
+}
+
+// A generic one.
+#[derive(Read)]
+struct Pair<T, const N: int> {
+    a: Option<T>,
+    n: int,
+    invariant *n < N,
+}
+
+test "a generic one" {
+    why(Pair::<int, 3>::read(2))  // => "made"
+    ;
+    why(Pair::<int, 3>::read(3))  // => "Pair: *n < N"
+}
+
+// No struct was made, so its `drop` does not run, and the values it would have had are dropped.
+#[derive(Read)]
+struct Loud {
+    n: int,
+    part: Part,
+    invariant *n < 4,
+}
+
+struct Part {
+    n: int,
+}
+
+impl Made for Part {
+    fn made(n: int) -> Part {
+        Part { n }
+    }
+}
+
+impl Drop for Part {
+    fn drop(self) {
+        assert(self.n != 5);  //~ trap
+    }
+}
+
+impl Drop for Loud {
+    fn drop(self) {
+        assert(self.n < 4);
+    }
+}
+
+test "the struct's `drop` is run where it was made" {
+    why(Loud::read(3))  // => "made"
+    ;
+    why(Loud::read(4))  // => "Loud: *n < 4"
+}
+
+test "and its fields' where it was not" {
+    why(Loud::read(5));
+}

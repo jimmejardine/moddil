@@ -1,0 +1,96 @@
+//! Text that breaks a struct's invariant is a `DecodeError`, in every format.
+
+use serde::{DecodeError, Deserialize, Serialize, cbor, csv, json, toml};
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+struct Span {
+    lo: int,
+    hi: int = 10,
+    #[default]
+    step: int,
+    invariant *lo <= *hi,
+    invariant *step < 5,
+}
+
+/// The same fields with nothing asked of them, to write what `Span` refuses.
+#[derive(Serialize)]
+struct Loose {
+    lo: int,
+    hi: int,
+    step: int,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+struct Route {
+    name: String,
+    spans: Vec<Span>,
+}
+
+#[derive(Deserialize, Debug)]
+struct Least<T> {
+    of: T,
+    n: int,
+    #[serde(skip)]
+    seen: int,
+    invariant *n > *seen,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(untagged)]
+enum Either {
+    Span(Span),
+    Any { lo: int },
+}
+
+fn why<T>(r: Result<T, DecodeError>) -> String {
+    match r {
+        Ok(_)  => "read".to_string(),
+        Err(e) => e.reason().to_string(),
+    }
+}
+
+test "in json" {
+    why(try { json::decode::<Span>("{\"lo\": 1, \"hi\": 2, \"step\": 3}")? })  // => "read"
+    ;
+    why(try { json::decode::<Span>("{\"lo\": 3, \"hi\": 2, \"step\": 3}")? })  // => "the fields break an invariant of Span (*lo <= *hi)"
+    ;
+    why(try { json::decode::<Span>("{\"lo\": 1, \"hi\": 2, \"step\": 5}")? })  // => "the fields break an invariant of Span (*step < 5)"
+}
+
+test "with a field's default" {
+    why(try { json::decode::<Span>("{\"lo\": 10}")? })  // => "read"
+    ;
+    why(try { json::decode::<Span>("{\"lo\": 11}")? })  // => "the fields break an invariant of Span (*lo <= *hi)"
+    ;
+    why(try { json::decode::<Least<String>>("{\"of\": \"a\", \"n\": 1}")? })  // => "read"
+    ;
+    why(try { json::decode::<Least<String>>("{\"of\": \"a\", \"n\": 0}")? })  // => "the fields break an invariant of Least (*n > *seen)"
+}
+
+test "in a struct it is a part of" {
+    why(try { json::decode::<Route>("{\"name\": \"a\", \"spans\": [{\"lo\": 1}]}")? })  // => "read"
+    ;
+    why(try { json::decode::<Route>("{\"name\": \"a\", \"spans\": [{\"lo\": 1}, {\"lo\": 11}]}")? })  // => "the fields break an invariant of Span (*lo <= *hi)"
+}
+
+test "an untagged enum's next variant is tried" {
+    let e: Either = json::decode("{\"lo\": 11}")?;
+    match e {
+        Either::Span(_)    => 0,
+        Either::Any { lo } => lo,
+    }  // => 11
+}
+
+test "in toml, csv and cbor" {
+    why(try { toml::decode::<Span>("lo = 1\nhi = 2\nstep = 0\n")? })  // => "read"
+    ;
+    why(try { toml::decode::<Span>("lo = 3\nhi = 2\nstep = 0\n")? })  // => "the fields break an invariant of Span (*lo <= *hi)"
+    ;
+    let rows: Result<Vec<Span>, DecodeError> = try { csv::decode("lo,hi,step\n1,2,0\n3,2,0\n")? };
+    assert(why(rows).ends_with("the fields break an invariant of Span (*lo <= *hi)"));
+    let good = cbor::encode(&Loose { lo: 1, hi: 2, step: 0 });
+    why(try { cbor::decode::<Span>(good.as_slice())? })  // => "read"
+    ;
+    let bad = cbor::encode(&Loose { lo: 3, hi: 2, step: 0 });
+    why(try { cbor::decode::<Span>(bad.as_slice())? })  // => "the fields break an invariant of Span (*lo <= *hi)"
+}

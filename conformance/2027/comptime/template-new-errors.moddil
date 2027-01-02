@@ -1,0 +1,57 @@
+// covers: comptime.template.new.1
+
+// `t.new(…)` takes a literal of the type that gives each field once.
+
+#[derive_by(mk)]
+trait Mk {
+    fn mk() -> Self;
+}
+
+const fn mk(t: type) -> Impl<Mk> {
+    impl Mk for t {
+        fn mk() -> Self {
+            match t.new(1) {  //~ E1007
+                Ok(v)  => v,
+                Err(_) => loop {},
+            }
+        }
+    }
+}
+
+#[derive(Mk)]
+struct Few {
+    n: int,
+    invariant *n < 4,
+}
+
+// Nor is the type linear: the values that break an invariant are dropped.
+linear struct Token {
+    n: int,
+}
+
+impl Abandon for Token {
+    fn abandon(self) {
+        let Token { n } = self;
+    }
+}
+
+#[derive_by(held)]
+trait Held {
+    fn held(n: int) -> bool;
+}
+
+const fn held(t: type) -> Impl<Held> {
+    impl Held for t {
+        fn held(n: int) -> bool {
+            let made = t.new(t { inline for f in fields(t) { [f]: unreachable("never asked"), } });  //~ E1007
+            true
+        }
+    }
+}
+
+#[derive(Held)]
+struct Keeps {
+    n: int,
+    token: Token,
+    invariant *n < 4,
+}

@@ -219,6 +219,10 @@ impl<'a> Lowerer<'a> {
             self.out.body.root = Some(id);
             return;
         }
+        if let Some(adt) = sig.made() {
+            self.out.body.root = Some(self.struct_made(sig, adt, root));
+            return;
+        }
         if sig.is_const_item() {
             self.const_init(sig, root);
             return;
@@ -483,6 +487,91 @@ impl<'a> Lowerer<'a> {
             let back = self.alloc(ExprKind::Local(this), range);
             self.alloc(ExprKind::Tuple(vec![pred, back]), range)
         }
+    }
+
+    /// The body of the function that makes struct `adt` of its fields' values, its parameters
+    /// (`comptime.template.new.1`), whose signature is `sig`, its item under `root`: with each
+    /// field's name a borrow of its value, `if a { if b { Ok(S { … }) } else { Err("b") } } else
+    /// { Err("a") }`, for the invariants `a` and `b`.
+    fn struct_made(&mut self, sig: &FnSig, adt: AdtId, root: &SyntaxNode) -> ExprId {
+        let range = sig.name_range;
+        let def = &self.items.adts[adt];
+        let ty = def.ty(adt);
+        self.types.self_ty = Some(ty.clone());
+        let values = self.out.body.params.clone();
+        let mut stmts = Vec::new();
+        for (param, &value) in sig.params.iter().zip(&values) {
+            let value = self.alloc(ExprKind::Local(value), range);
+            let lent = ExprKind::Ref {
+                mutable: false,
+                expr: value,
+            };
+            let lent = self.alloc(lent, range);
+            let name = param.name.clone().unwrap_or_default();
+            let local = self.hidden_local(&name, param.range);
+            self.names.bind(name, local);
+            let pat = self.alloc_pat(PatKind::Bind { local, sub: None }, range);
+            stmts.push(Stmt::Let {
+                pat,
+                ty: None,
+                init: Some(lent),
+                else_: None,
+            });
+        }
+        let invariants: Vec<ast::Expr> = [K::STRUCT_ITEM, K::VIEW_ITEM]
+            .into_iter()
+            .find_map(|k| node_at(root, k, sig.node))
+            .map_or(Vec::new(), |n| crate::derive::invariants(&n).collect());
+        let asked: Vec<(ExprId, String)> = (invariants.iter())
+            .map(|e| (self.expr(e), e.syntax().text().trim().to_string()))
+            .collect();
+        let fields = (values.iter().enumerate())
+            .map(|(i, &v)| (i.fit::<u32>(), self.alloc(ExprKind::Local(v), range)))
+            .collect();
+        let whole = ExprKind::Adt {
+            adt,
+            variant: 0,
+            fields,
+            args: def.generics.identity(),
+        };
+        let whole = self.alloc(whole, range);
+        let mut out = self.made_or_clause(&ty, 0, whole, range);
+        for (cond, clause) in asked.into_iter().rev() {
+            let clause = self.alloc(ExprKind::Str(clause), range);
+            let broken = self.made_or_clause(&ty, 1, clause, range);
+            let asked = ExprKind::If {
+                cond,
+                then: out,
+                else_: Some(broken),
+            };
+            out = self.alloc(asked, range);
+        }
+        let body = ExprKind::Block {
+            stmts,
+            tail: Some(out),
+            observe_tail: false,
+        };
+        self.alloc(body, range)
+    }
+
+    /// `Ok(value)`, or `Err(value)` for variant 1, of a `Result<made, &str>`.
+    fn made_or_clause(
+        &mut self,
+        made: &Ty,
+        variant: u32,
+        value: ExprId,
+        range: TextRange,
+    ) -> ExprId {
+        let Some(adt) = self.items.lang(LangType::Result) else {
+            return self.missing(range);
+        };
+        let result = ExprKind::Adt {
+            adt,
+            variant,
+            fields: vec![(0, value)],
+            args: vec![made.clone(), Ty::reference(false, Ty::Str)],
+        };
+        self.alloc(result, range)
     }
 
     /// A const item's body, which is its initialiser: `sig` is the item's, or a default

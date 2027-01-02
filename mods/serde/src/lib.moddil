@@ -10,7 +10,9 @@
 //! `DecodeError`, like any other bad input. A refined field the text leaves out (`#[default]`,
 //! `#[serde(skip)]`) is its type's default: its own, if the refinement has an `impl Default`
 //! (`refine.own.1`), and else its base's, made with the refinement's `new`, so one that breaks
-//! the refinement is a `DecodeError` too.
+//! the refinement is a `DecodeError` too. So is a struct whose fields, read or left out, break an
+//! invariant of it (`contract.invariant.1`), which is then not made. A `Default` that itself makes
+//! a broken struct traps there, whatever the text: it is the program's fault.
 //!
 //! Beside what derives them, `String`, `int`, `f64`, `f32`, `bool`, an `Option`, a `Vec`, a
 //! `Box`, a tuple of two to twelve elements and a map with text keys are written and read, and
@@ -401,7 +403,7 @@ pub const fn deserialize(t: type) -> Impl<Deserialize> {
                 }
             } else {
                 d.object()?;
-                t { inline for f in fields(t) { [f]: if const f.has_attr("skip") {
+                let made = t.new(t { inline for f in fields(t) { [f]: if const f.has_attr("skip") {
                     if const f.has_attr("default") {
                         f.attr("default")()
                     } else if const f.has_default() {
@@ -443,7 +445,11 @@ pub const fn deserialize(t: type) -> Impl<Deserialize> {
                     } else {
                         fail(DecodeError::missing(key))
                     }
-                }, } }
+                }, } });
+                match made {
+                    Ok(value)   => value,
+                    Err(clause) => fail(DecodeError::broken_invariant(t.name, clause)),
+                }
             }
         }
     }
@@ -753,6 +759,11 @@ impl DecodeError {
     /// A value that breaks its refinement, where no field names it.
     pub fn broken(e: RefinementError) -> DecodeError {
         DecodeError { reason: fmt"{e.value} is not a {e.ty} ({e.clause})" }
+    }
+
+    /// The fields of a struct `ty`, which break its invariant `clause`.
+    pub fn broken_invariant(ty: &str, clause: &str) -> DecodeError {
+        DecodeError { reason: fmt"the fields break an invariant of {ty} ({clause})" }
     }
 
     /// Why.

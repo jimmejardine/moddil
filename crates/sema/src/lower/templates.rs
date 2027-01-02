@@ -961,12 +961,63 @@ impl Lowerer<'_> {
         if !self.names_template(receiver) {
             return None;
         }
+        if let ("new", [literal]) = (method, args) {
+            return Some(self.type_new(literal, range));
+        }
         let attrs = self.type_attrs();
         let what = format!(
             "`{}`",
             self.template.map(|t| t.ty.to_string()).unwrap_or_default()
         );
         self.attr_call(&attrs, &what, method, args, range)
+    }
+
+    /// `t.new(t { … })` (`comptime.template.new.1`): `Ok` of the struct, or `Err` of the first
+    /// of its invariants that the fields' values break, as text, there then being no such struct
+    /// made. It is a call of the struct's hidden function that asks them.
+    fn type_new(&mut self, literal: &ast::Expr, range: TextRange) -> ExprId {
+        let made = self.expr(literal);
+        let own = (literal.syntax().child(K::PATH))
+            .is_some_and(|p| p.text().trim() == self.template_var());
+        let fields = match &self.out.body.exprs[made].kind {
+            ExprKind::Adt { fields, .. } if own => Some(fields.clone()),
+            ExprKind::Tuple(_) if own => None,
+            _ => {
+                let why = "`t.new(…)` is given a literal of the type, `t { … }`";
+                self.report(Code::E1007, range, why);
+                return self.missing(range);
+            }
+        };
+        let ty = self.template.map_or(Ty::Error, |t| t.ty.clone());
+        let adt = self.template.and_then(|t| t.adt);
+        let asks = adt.and_then(|a| Some((self.items.adts[a].made?, fields?)));
+        let Some((func, fields)) = asks else {
+            return self.made_or_clause(&ty, 0, made, range);
+        };
+        let count = self.items.fns[func].params.len();
+        let whole = fields.len() == count
+            && (fields.iter().enumerate()).all(|(i, (k, _))| i.fit::<u32>() == *k);
+        let linear = crate::traits::Solver::new(self.items, &[]).is_linear(&ty);
+        if !whole || linear {
+            let why = if linear {
+                "`t.new(…)` drops the fields whose values break an invariant, and a linear \
+                 type's are not dropped"
+            } else {
+                "`t.new(…)` is given each field once, in the order they are declared"
+            };
+            self.report(Code::E1007, range, why);
+            return self.missing(range);
+        }
+        let Ty::Adt(_, _, given) = &ty else {
+            return self.missing(range);
+        };
+        let callee = ExprKind::Fn {
+            func,
+            args: given.to_vec(),
+        };
+        let callee = self.alloc(callee, range);
+        let args = fields.into_iter().map(|(_, e)| e).collect();
+        self.alloc(ExprKind::Call { callee, args }, range)
     }
 
     /// `x.has_attr("key")`, `x.attr("key")`, `x.attr_or("key", e)` and `x.error("why")` of a
