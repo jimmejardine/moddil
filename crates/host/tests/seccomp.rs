@@ -6,8 +6,8 @@
 #![allow(unsafe_code)]
 
 use moddil_cast::{Fit, Low};
-use moddil_os::aio;
-use moddil_os::files::{AMBIENT, Files, READ, WRITE};
+use moddil_host::aio;
+use moddil_host::files::{AMBIENT, Files, READ, WRITE};
 
 /// Has `io_uring_setup` fail with `EPERM` on this thread and those it starts.
 fn refuse_io_uring() {
@@ -57,7 +57,7 @@ fn a_ring_a_seccomp_filter_refuses_leaves_files_to_threads() {
     refuse_io_uring();
     assert_eq!(aio::backend(), "threads");
     assert!(!aio::able_walk());
-    let dir = std::env::temp_dir().join(format!("moddil-os-seccomp-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("moddil-host-seccomp-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a directory");
     let path = dir.join("a.txt").to_string_lossy().into_owned();

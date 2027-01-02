@@ -2,9 +2,9 @@
 //! is done: each gives a number of 0 or more, or an error code (`NO_FS` outside a run of `main`).
 //!
 //! Natively, under the parallel runtime, a task's read, write or sync goes to the OS's side
-//! ([`moddil_os::aio`]: `io_uring` on Linux, a completion port on Windows), and the task gives up
+//! ([`moddil_host::aio`]: `io_uring` on Linux, a completion port on Windows), and the task gives up
 //! its turn until the OS has done it, holding no thread. On Linux the ring opens a file too, and
-//! says what is at a path (`moddil_os::aio::Walk`). Where that cannot be (no `io_uring`, a sync
+//! says what is at a path (`moddil_host::aio::Walk`). Where that cannot be (no `io_uring`, a sync
 //! on Windows, macOS, the other operations on paths, and opening elsewhere), it moves to a
 //! thread of the
 //! run's blocking executor for the call, as a `#[blocking]` C function's call does
@@ -20,7 +20,7 @@
 //! the run's lock, so a cancellation and a wait beginning cannot miss each other), and the task
 //! is woken by the operation's own completion, as ever, with what the OS says became of it: its
 //! result, if the OS had done it, or `CANCELLED`. One on a thread of the blocking executor, or
-//! where it is, has its thread's call ended, where the OS ends one (`moddil_os::interrupt`: a
+//! where it is, has its thread's call ended, where the OS ends one (`moddil_host::interrupt`: a
 //! signal that interrupts it, `CancelSynchronousIo`): a read of a pipe, the opening of a FIFO;
 //! seldom anything of a file on a disk, which ends first. Either way the task then unwinds at
 //! its next suspension point, the next file function being one.
@@ -305,11 +305,11 @@ mod tests {
     #[test]
     fn a_task_waiting_for_a_read_holds_no_turn() {
         if moddil_env::RT_FILES_CHILD.is_set() {
-            assert_eq!(moddil_os::aio::backend(), "threads");
+            assert_eq!(moddil_host::aio::backend(), "threads");
             readers_give_way();
             return;
         }
-        eprintln!("file I/O: {}", moddil_os::aio::backend());
+        eprintln!("file I/O: {}", moddil_host::aio::backend());
         readers_give_way();
         let out = std::process::Command::new(std::env::current_exe().expect("this test"))
             .args([
@@ -379,11 +379,11 @@ mod tests {
     #[test]
     fn a_task_cancelled_while_it_waits_for_a_read_is_woken_with_cancelled() {
         if moddil_env::RT_FILES_CHILD.is_set() {
-            assert_eq!(moddil_os::aio::backend(), "threads");
+            assert_eq!(moddil_host::aio::backend(), "threads");
             cancelled_reader_is_woken();
             return;
         }
-        eprintln!("file I/O: {}", moddil_os::aio::backend());
+        eprintln!("file I/O: {}", moddil_host::aio::backend());
         cancelled_reader_is_woken();
         let out = std::process::Command::new(std::env::current_exe().expect("this test"))
             .args([

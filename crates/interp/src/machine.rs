@@ -1058,7 +1058,7 @@ impl<'a> Machine<'a> {
     fn run_hash_seed(&mut self) -> u64 {
         *self
             .hash_seed
-            .get_or_insert_with(|| moddil_os::random().cast_unsigned() & !(1 << 63))
+            .get_or_insert_with(|| moddil_host::random().cast_unsigned() & !(1 << 63))
     }
 
     /// The value of const item `f` for the instance of type arguments `targs`, computed in the

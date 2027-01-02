@@ -55,7 +55,7 @@ python tools/ci.py --wsl       # the same steps in WSL (Linux); --all runs both
 | [`gpu/`](gpu/README.md) | `moddil-gpu` | Kernels (`#[kernel]`) to WGSL: their MIR built as naga IR, with structured control flow and a thread per pixel, validated by naga, and written out; the `Vec`s of a kernel's parameters as buffers of their own, and text a kernel reads, a literal's bytes constants of its WGSL |
 | [`lsp/`](lsp/README.md) | `moddil-lsp` | The language server (`moddil lsp`): diagnostics, hover, go to definition, inlay hints (types, parameter names, suspension points), completion and formatting over the compiler's salsa queries |
 | [`sched/`](sched/README.md) | `moddil-sched` | The task scheduler the runtimes written in Rust share (the MIR interpreter's and `moddil-rt`'s, natively and in WebAssembly), generic over their values, traps, drop glue and OS, so a native run's task order is the interpreter's |
-| [`os/`](os/README.md) | `moddil-os` | The host's side of `core::os` for the runtimes written in Rust (the MIR interpreter, and moddil-rt natively): sockets, arguments, standard error, randomness and signals |
+| [`host/`](host/README.md) | `moddil-host` | The host's side of `core::os` for the runtimes written in Rust (the MIR interpreter, and moddil-rt natively): sockets, arguments, standard error, randomness and signals |
 | [`rt-wasm/`](rt-wasm/README.md) | `moddil-rt-wasm` | `moddil-rt` built for wasm32: the runtime a WASM module shares its memory with |
 | [`project/`](project/README.md) | `moddil-project` | Reads a program from disk: the manifest, the module tree, dependencies by path |
 | [`moddil/`](moddil/README.md) | `moddil` | The `moddil` command |
@@ -85,10 +85,10 @@ moddil-num           cast
 moddil-sched         cast
 moddil-syntax        cast
 moddil-fmt           syntax
-moddil-os            cast, env, sched
+moddil-host          cast, env, sched
 moddil-project       cast, env, syntax
 moddil-show          cast, num
-moddil-rt            cast, num, os, sched
+moddil-rt            cast, host, num, sched
 moddil-sema          cast, env, project, sources, syntax
 moddil-layout        cast, sema, syntax
 moddil-py            sema
@@ -97,16 +97,16 @@ moddil-rt-wasm       cast, rt
 moddil-ffi           cast, layout
 moddil-mir           cast, env, layout, num, sema, syntax
 moddil-gpu           cast, layout, mir, sema, syntax
-moddil-interp        cast, ffi, layout, mir, os, sched, sema, syntax
+moddil-interp        cast, ffi, host, layout, mir, sched, sema, syntax
 moddil-check         env, ffi, gpu, interp, layout, mir, project, sema, syntax
 moddil-lower         cast, gpu, layout, mir, num, rt, sema, syntax
-moddil-backend       cast, env, ffi, layout, lower, mir, os, project, rt, sema, show, syntax
+moddil-backend       cast, env, ffi, host, layout, lower, mir, project, rt, sema, show, syntax
 moddil-lsp           cast, check, fmt, project, sema, sources, syntax
 moddil-bench         backend, check, project, sema, syntax
 moddil-cranelift     backend, cast, check, env, ffi, layout, lower, mir, rt, sema, syntax
 moddil-llvm          backend, cast, check, env, layout, lower, mir, rt, sema, syntax
-moddil-wasm          backend, cast, check, cranelift, env, layout, mir, os, rt, sema, syntax
-moddil               backend, cast, check, cranelift, env, ffi, fmt, gpu, interp, llvm, lsp, mir, os, project, py, sema, syntax, wasm
+moddil-wasm          backend, cast, check, cranelift, env, host, layout, mir, rt, sema, syntax
+moddil               backend, cast, check, cranelift, env, ffi, fmt, gpu, host, interp, llvm, lsp, mir, project, py, sema, syntax, wasm
 moddil-conformance   backend, cast, check, cranelift, ffi, interp, llvm, mir, project, sema, syntax, wasm
 ```
 <!-- crate-graph:end -->

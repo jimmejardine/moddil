@@ -10,7 +10,7 @@ JIT-compiled code is given these functions' addresses; a built program links the
 
 - It compiles nothing, and the interpreter does not use it: it has its own machine. What a
   number is on its bits, which both need, is `moddil-num`'s.
-- It does not decide who runs next: `moddil-sched`. It does not talk to the OS: `moddil-os`.
+- It does not decide who runs next: `moddil-sched`. It does not talk to the OS: `moddil-host`.
 - For wasm32 it is built by `moddil-rt-wasm`; a built program's `main` is `moddil-rt-main`.
 
 ## Where to start reading
@@ -135,7 +135,7 @@ the host takes it once a run ends.
     suspends in the host's `switch` until its turn comes again.
 - **The file system's operations** ([`src/files.rs`](src/files.rs), `os.file.5`): under the
   parallel runtime a task gives up its turn while the OS does one. A read, write or sync goes to
-  `moddil-os`'s asynchronous I/O (`io_uring` on Linux, a completion port on Windows), whose thread
+  `moddil-host`'s asynchronous I/O (`io_uring` on Linux, a completion port on Windows), whose thread
   wakes the task once it completes, so the task holds no thread meanwhile, and on Linux so do
   opening a file and asking what is at a path (`openat2`s, kept beneath a root by the kernel);
   any other operation,
@@ -152,7 +152,7 @@ the host takes it once a run ends.
   then woken as ever, by the operation's completion, with the result the OS gives it: the
   operation's own if the OS had done it, `CANCELLED` if it ended it. A call on the blocking
   executor, or one a task makes where it is, is one of its thread's that the OS is asked to
-  end (`moddil_os::interrupt`: a signal on Unix, `CancelSynchronousIo` on Windows), by the
+  end (`moddil_host::interrupt`: a signal on Unix, `CancelSynchronousIo` on Windows), by the
   same `on_cancel`, and by a trap that ends the run (the run keeps what ends each call under
   way); closing is not ended.
 - **Values dropped in another task** ([`src/deferred.rs`](src/deferred.rs), `__drop_in`): what an

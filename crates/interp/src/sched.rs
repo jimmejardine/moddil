@@ -26,7 +26,7 @@ impl moddil_sched::Item for Value {
 
 /// The OS of a run of `main` (`os.1`), and when the run began.
 pub(crate) struct RunOs {
-    os: moddil_os::Os,
+    os: moddil_host::Os,
     start: std::time::Instant,
 }
 
@@ -34,21 +34,21 @@ impl RunOs {
     /// The OS, with the program's arguments.
     pub(crate) fn new(args: Vec<String>) -> RunOs {
         RunOs {
-            os: moddil_os::Os::new(args),
+            os: moddil_host::Os::new(args),
             start: std::time::Instant::now(),
         }
     }
 }
 
 impl std::ops::Deref for RunOs {
-    type Target = moddil_os::Os;
-    fn deref(&self) -> &moddil_os::Os {
+    type Target = moddil_host::Os;
+    fn deref(&self) -> &moddil_host::Os {
         &self.os
     }
 }
 
 impl std::ops::DerefMut for RunOs {
-    fn deref_mut(&mut self) -> &mut moddil_os::Os {
+    fn deref_mut(&mut self) -> &mut moddil_host::Os {
         &mut self.os
     }
 }
@@ -72,11 +72,11 @@ impl moddil_sched::Host for RunOs {
             .poll(wait)
             .into_iter()
             .map(|e| match e {
-                moddil_os::Event::Accepted(l, c) => Event::Accepted(l, c),
-                moddil_os::Event::Data(c, n) => Event::Data(c, n),
-                moddil_os::Event::Ended(c) => Event::Ended(c),
-                moddil_os::Event::Signal(s) => Event::Signal(s),
-                moddil_os::Event::Room(c) => Event::Room(c),
+                moddil_host::Event::Accepted(l, c) => Event::Accepted(l, c),
+                moddil_host::Event::Data(c, n) => Event::Data(c, n),
+                moddil_host::Event::Ended(c) => Event::Ended(c),
+                moddil_host::Event::Signal(s) => Event::Signal(s),
+                moddil_host::Event::Room(c) => Event::Room(c),
             })
             .collect()
     }

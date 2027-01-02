@@ -6,7 +6,7 @@ use super::{APPEND, DENIED, EXISTS, KIND_FILE, NO_TIME, OTHER, STAT_LEN, WRITE};
 /// A directory of the test's own, empty.
 fn fresh(name: &str) -> String {
     let dir = std::env::temp_dir()
-        .join("moddil-os-files")
+        .join("moddil-host-files")
         .join(format!("{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a directory");

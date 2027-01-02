@@ -214,7 +214,7 @@ impl Files {
         // A run whose standard output takes no more ends this process where it is
         // (`os.stdio.1`), and drops nothing: they are removed first.
         let dir = files.dir.clone();
-        moddil_os::when_gone(move || {
+        moddil_host::when_gone(move || {
             let _ = std::fs::remove_dir_all(dir);
         });
         Ok(files)
@@ -386,16 +386,16 @@ impl Host {
                 // What the run wrote to standard output or standard error (`os.stdio.1`):
                 // written to this process's, in the order it comes.
                 if let Some(text) = l.get("p") {
-                    moddil_os::write_stdout(&String::from_utf8_lossy(&unhex(text.str())));
+                    moddil_host::write_stdout(&String::from_utf8_lossy(&unhex(text.str())));
                     // The host sends it before the run waits with standard input open: it
                     // may be what the run asks, to be seen before it is answered.
                     if self.asked {
-                        moddil_os::flush_stdout();
+                        moddil_host::flush_stdout();
                     }
                     continue;
                 }
                 if let Some(text) = l.get("e") {
-                    moddil_os::write_stderr(&String::from_utf8_lossy(&unhex(text.str())));
+                    moddil_host::write_stderr(&String::from_utf8_lossy(&unhex(text.str())));
                     continue;
                 }
                 // The run has taken what it was given of standard input, and asks for more.
@@ -415,7 +415,7 @@ impl Host {
                     continue;
                 }
                 // An answer: the run it is of has written what it will.
-                moddil_os::flush_stdout();
+                moddil_host::flush_stdout();
                 return Ok(l);
             }
         }
@@ -508,7 +508,7 @@ fn forward_stdin(host: &Mutex<Option<ChildStdin>>, wants: &(Mutex<Wants>, std::s
         if ended {
             return;
         }
-        let Some(n) = moddil_os::read_stdin_when_ready(&mut buf, wanted) else {
+        let Some(n) = moddil_host::read_stdin_when_ready(&mut buf, wanted) else {
             continue;
         };
         let (more, signals) = {

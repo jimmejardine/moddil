@@ -1173,12 +1173,12 @@ dependencies = [
  "moddil-ffi",
  "moddil-fmt",
  "moddil-gpu",
+ "moddil-host",
  "moddil-interp",
  "moddil-layout",
  "moddil-llvm",
  "moddil-lsp",
  "moddil-mir",
- "moddil-os",
  "moddil-project",
  "moddil-py",
  "moddil-sema",
@@ -1198,10 +1198,10 @@ dependencies = [
  "moddil-cast",
  "moddil-env",
  "moddil-ffi",
+ "moddil-host",
  "moddil-layout",
  "moddil-lower",
  "moddil-mir",
- "moddil-os",
  "moddil-project",
  "moddil-rt",
  "moddil-sema",
@@ -1353,15 +1353,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "moddil-host"
+version = "0.0.0"
+dependencies = [
+ "cap-std",
+ "ctrlc",
+ "getrandom 0.4.3",
+ "io-uring",
+ "libc",
+ "mio",
+ "moddil-cast",
+ "moddil-env",
+ "moddil-sched",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "moddil-interp"
 version = "0.0.0"
 dependencies = [
  "la-arena",
  "moddil-cast",
  "moddil-ffi",
+ "moddil-host",
  "moddil-layout",
  "moddil-mir",
- "moddil-os",
  "moddil-sched",
  "moddil-sema",
  "moddil-syntax",
@@ -1460,22 +1476,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "moddil-os"
-version = "0.0.0"
-dependencies = [
- "cap-std",
- "ctrlc",
- "getrandom 0.4.3",
- "io-uring",
- "libc",
- "mio",
- "moddil-cast",
- "moddil-env",
- "moddil-sched",
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "moddil-project"
 version = "0.0.0"
 dependencies = [
@@ -1508,8 +1508,8 @@ dependencies = [
  "loom",
  "moddil-cast",
  "moddil-env",
+ "moddil-host",
  "moddil-num",
- "moddil-os",
  "moddil-sched",
  "shuttle",
  "thread-priority",
@@ -1600,9 +1600,9 @@ dependencies = [
  "moddil-check",
  "moddil-cranelift",
  "moddil-env",
+ "moddil-host",
  "moddil-layout",
  "moddil-mir",
- "moddil-os",
  "moddil-rt",
  "moddil-sema",
  "moddil-syntax",

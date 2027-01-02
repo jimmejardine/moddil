@@ -1,8 +1,8 @@
-//! The file functions natively, on `moddil-os`'s table of open files: how each gives way is in
+//! The file functions natively, on `moddil-host`'s table of open files: how each gives way is in
 //! [`crate::files`].
 
-use moddil_os::aio::{self, Op, Pending};
-use moddil_os::files::{Handle, Paths};
+use moddil_host::aio::{self, Op, Pending};
+use moddil_host::files::{Handle, Paths};
 
 use crate::asked::FileSet;
 use crate::files::NO_FS;
@@ -33,7 +33,7 @@ fn paths() -> Result<Paths, i64> {
 /// call, on a thread of the run's blocking executor and with no turn; under the
 /// deterministic runtime, at once.
 ///
-/// The call is one the OS can be asked to end (`moddil_os::interrupt`), by its thread:
+/// The call is one the OS can be asked to end (`moddil_host::interrupt`), by its thread:
 /// the scheduler is left what asks, to call if the task is cancelled meanwhile
 /// (`os.file.cancel.2`), and so is the run, for a trap that ends it. `io` then gives what
 /// the OS says: its result if the OS had done it, `CANCELLED` if it ended it.
@@ -45,7 +45,7 @@ fn given_way(io: impl FnOnce() -> i64) -> i64 {
         return OTHER;
     }
     // On the thread the call is made on, which `call_begin` may have moved the task to.
-    let call = moddil_os::interrupt::begin();
+    let call = moddil_host::interrupt::begin();
     let c = ctx();
     let me = me();
     {
@@ -295,7 +295,7 @@ pub(crate) fn stat(at: i64, path: &str, follow: bool, out: &mut [u8]) -> i64 {
         Err(c) => return c,
     };
     match walked(|| paths.walk_stat(at, path, follow)) {
-        Ok(Some(f)) => return moddil_os::files::stat_file(&f, out),
+        Ok(Some(f)) => return moddil_host::files::stat_file(&f, out),
         Ok(None) => {}
         Err(c) => return c,
     }

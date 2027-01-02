@@ -236,7 +236,7 @@ fn a_write_asked_to_end_part_of_the_way_wrote_its_first_bytes() {
     use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_INBOUND;
     use windows_sys::Win32::System::Pipes::CreateNamedPipeW;
     let path = format!(
-        r"\\.\pipe\moddil-os-interrupt-{}-partial",
+        r"\\.\pipe\moddil-host-interrupt-{}-partial",
         std::process::id()
     );
     let wide: Vec<u16> = path.encode_utf16().chain([0]).collect();

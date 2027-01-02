@@ -62,7 +62,7 @@ moddil-wasm = { path = "crates/wasm", version = "0.0.0" }
 moddil-llvm = { path = "crates/llvm", version = "0.0.0" }
 moddil-cranelift = { path = "crates/cranelift", version = "0.0.0" }
 moddil-num = { path = "crates/num", version = "0.0.0" }
-moddil-os = { path = "crates/os", version = "0.0.0" }
+moddil-host = { path = "crates/host", version = "0.0.0" }
 moddil-sources = { path = "crates/sources", version = "0.0.0" }
 moddil-sched = { path = "crates/sched", version = "0.0.0" }
 moddil-gpu = { path = "crates/gpu", version = "0.0.0" }
@@ -88,12 +88,12 @@ thread-priority = "3.1.1"   # an executor's workers' priority (`moddil-rt`)
 windows-sys = "0.61.2"      # the NUMA nodes' cores on Windows (`moddil-rt`); reserving the JIT's memory (`moddil-cranelift`)
 loom = "0.7.3"              # the runtime's workers' sleeping, in every order (`ci.py loom`)
 shuttle = "0.9.10"          # and in random orders
-getrandom = "0.4.3"          # the OS's CSPRNG: `getrandom`, `BCryptGenRandom`, `getentropy` (`moddil-os`)
-ctrlc = "3.5.3"             # Ctrl-C and termination as `core::os` signals (`moddil-os`)
-cap-std = "4.0.3"           # paths opened beneath a directory, never out of it: `openat2`'s `RESOLVE_BENEATH`, or a walk refusing to leave (`moddil-os`)
-mio = { version = "1.2.5", features = ["os-poll", "net"] }  # the OS's wait for readiness: epoll, kqueue, IOCP (`moddil-os`)
-libc = "0.2"                # `openat2`'s flags, and the seccomp filter of a test, on Linux (`moddil-os`)
-io-uring = "0.7.17"          # file reads, writes and syncs the kernel does while tasks run, on Linux (`moddil-os`)
+getrandom = "0.4.3"          # the OS's CSPRNG: `getrandom`, `BCryptGenRandom`, `getentropy` (`moddil-host`)
+ctrlc = "3.5.3"             # Ctrl-C and termination as `core::os` signals (`moddil-host`)
+cap-std = "4.0.3"           # paths opened beneath a directory, never out of it: `openat2`'s `RESOLVE_BENEATH`, or a walk refusing to leave (`moddil-host`)
+mio = { version = "1.2.5", features = ["os-poll", "net"] }  # the OS's wait for readiness: epoll, kqueue, IOCP (`moddil-host`)
+libc = "0.2"                # `openat2`'s flags, and the seccomp filter of a test, on Linux (`moddil-host`)
+io-uring = "0.7.17"          # file reads, writes and syncs the kernel does while tasks run, on Linux (`moddil-host`)
 naga = { version = "30.0.2", features = ["wgsl-out", "wgsl-in"] }  # kernels to WGSL, validated (`moddil-gpu`)
 lsp-server = "0.10.0"       # the language server's JSON-RPC loop (`moddil-lsp`)
 lsp-types = "0.97.0"        # its messages

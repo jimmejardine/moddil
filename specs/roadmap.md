@@ -24,10 +24,10 @@ document ([index](README.md)); what was built is in the git history, the referen
 ## BUGS
 
 **P193. The Linux tests stop with no test named** (`tools/ci.py`, `--wsl`; S). Seen in 2 of 4 runs
-of `python tools/ci.py --wsl quick moddil-sched moddil-os concurrency`, January 2027: the `nextest`
-run ends unsuccessfully after none or 19 of its 52 tests, with no failure, signal or summary
-printed. The same `nextest` command run in WSL by itself passed 12 of 12. Each time it was the
-first run after a while with none, and WSL said afterwards that it had been up for minutes: that
+of `python tools/ci.py --wsl quick moddil-sched moddil-host concurrency`, January 2027: the
+`nextest` run ends unsuccessfully after none or 19 of its 52 tests, with no failure, signal or
+summary printed. The same `nextest` command run in WSL by itself passed 12 of 12. Each time it was
+the first run after a while with none, and WSL said afterwards that it had been up for minutes: that
 WSL restarts under the run is a guess. `ci.py` does not print a step's exit code, which would help
 to say.
 
@@ -300,9 +300,9 @@ other.
 specifies, for the Moddil code around the C calls that handles secrets: comparisons, encodings
 and padding.
 
-**P79. A cancelled file operation on the other platforms** (`crates/os`, `crates/rt`; each M)
+**P79. A cancelled file operation on the other platforms** (`crates/host`, `crates/rt`; each M)
 - macOS and FreeBSD are not run: every file call there is a thread's, ended by a signal
-  (`moddil_os::interrupt`). The tests are Linux's and Windows's; those of a FIFO and of a write
+  (`moddil_host::interrupt`). The tests are Linux's and Windows's; those of a FIFO and of a write
   cut part of the way are marked for Linux only.
 - Tests missing: a sync and an opening ended on Windows (nothing there makes one wait), and a
   walk blocked in the kernel under `io_uring`.
@@ -679,7 +679,7 @@ again. Left, in the order of what each gives:
   would leave every mod a range of the function table and of the types, and a change to what a
   mod reaches moves the ranges after it.)
 
-**P154. Standard input and a stop under the parallel runtime** (`crates/os` `stdin.rs`,
+**P154. Standard input and a stop under the parallel runtime** (`crates/host` `stdin.rs`,
 `net.rs`, `crates/sched`, `mods/runtime`; `os.stdio.3`, `task.select.4`)
 - Confirm the fix of the hang on Linux (S). `moddil run --runtime parallel
   conformance/2027/main/stdio -- stop < <(printf 'one\n'; sleep 100)` printed `= one` and never
@@ -687,7 +687,7 @@ again. Left, in the order of what each gives:
   with nothing to take. The fix (`flying`, `Host::brought`) was confirmed by some 20 runs only.
   - Run the command 200 times on Linux, in a loop that fails on a run over 60 s whose output
     has `= one`. A run takes 10 s there, so a shorter limit reports slow starts as hangs.
-  - A test of the race that needs no luck, in `crates/os`: a handle opened on a pipe that has
+  - A test of the race that needs no luck, in `crates/host`: a handle opened on a pipe that has
     bytes, `events` taken, `rewatch` before `delivered`, then one token and no more; and the
     same with `delivered` first, where the token is made again. The reader takes its
     descriptor as an argument for this.
@@ -842,7 +842,7 @@ directory, its package, every `use`, `ci.py`'s `REACH` and the documents.
   and a change to one no longer rebuilds the other.
 - Three descriptions in the manifests are of an earlier crate: `moddil-rt` ("traps and test
   observations, for now"), `moddil-llvm` ("so far, how its code unwinds") and `moddil-wasm`'s
-  crate documentation ("(M1)"). `moddil-os` is the host's side of `core::os`, not an operating
+  crate documentation ("(M1)"). `moddil-host` is the host's side of `core::os`, not an operating
   system's interface in general, and `moddil-project` reads mods: both are named again or
   keep their names with that said first in their documentation.
 

@@ -28,7 +28,7 @@ fn reads_writes_and_syncs_complete_on_the_os_side() {
         eprintln!("skipped: this OS does file I/O on threads");
         return;
     }
-    let dir = std::env::temp_dir().join(format!("moddil-os-aio-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("moddil-host-aio-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a directory");
     let path = dir.join("a.txt").to_string_lossy().into_owned();
@@ -97,7 +97,7 @@ fn the_ring_opens_paths_and_keeps_them_beneath_a_root() {
         eprintln!("skipped: no io_uring with openat2 here ({})", backend());
         return;
     }
-    let top = std::env::temp_dir().join(format!("moddil-os-walk-{}", std::process::id()));
+    let top = std::env::temp_dir().join(format!("moddil-host-walk-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&top);
     std::fs::create_dir_all(top.join("box/sub/deep")).expect("directories");
     std::fs::write(top.join("secret"), "secret").expect("a file");

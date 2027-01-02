@@ -1,4 +1,4 @@
-//! The OS a run of `main` has (`os.1`), natively: `moddil-os`'s, whose events the scheduler puts
+//! The OS a run of `main` has (`os.1`), natively: `moddil-host`'s, whose events the scheduler puts
 //! into channels. Its sockets are [`super::net`]'s.
 
 use moddil_cast::Fit;
@@ -6,12 +6,12 @@ use moddil_sched::Event;
 
 use super::net::Net;
 
-/// The OS: `moddil-os`'s.
-pub(crate) struct Os(moddil_os::Os);
+/// The OS: `moddil-host`'s.
+pub(crate) struct Os(moddil_host::Os);
 
 impl Os {
     pub(crate) fn new(args: Vec<String>) -> Os {
-        Os(moddil_os::Os::new(args))
+        Os(moddil_host::Os::new(args))
     }
 
     pub(crate) fn arg_count(&self) -> usize {
@@ -46,18 +46,18 @@ impl Os {
 
     #[allow(clippy::unused_self)]
     pub(crate) fn term_size(&self) -> i64 {
-        moddil_os::term::size()
+        moddil_host::term::size()
     }
 
     #[allow(clippy::unused_self)]
     pub(crate) fn term_raw(&self, on: bool) -> i64 {
-        if moddil_os::term::raw(on) { 0 } else { -1 }
+        if moddil_host::term::raw(on) { 0 } else { -1 }
     }
 
-    /// The file system (`os.file.1`): `moddil-os`'s table of the files open and the roots
+    /// The file system (`os.file.1`): `moddil-host`'s table of the files open and the roots
     /// named, which [`crate::files`] takes what it needs from, to do each operation without
     /// the OS's lock.
-    pub(crate) fn files(&mut self) -> &mut moddil_os::files::Files {
+    pub(crate) fn files(&mut self) -> &mut moddil_host::files::Files {
         self.0.files()
     }
 
@@ -91,16 +91,16 @@ impl Os {
     }
 }
 
-/// `moddil-os`'s events, as the scheduler's.
-pub(super) fn events(events: Vec<moddil_os::Event>) -> Vec<Event> {
+/// `moddil-host`'s events, as the scheduler's.
+pub(super) fn events(events: Vec<moddil_host::Event>) -> Vec<Event> {
     events
         .into_iter()
         .map(|e| match e {
-            moddil_os::Event::Accepted(l, c) => Event::Accepted(l, c),
-            moddil_os::Event::Data(c, n) => Event::Data(c, n),
-            moddil_os::Event::Ended(c) => Event::Ended(c),
-            moddil_os::Event::Signal(s) => Event::Signal(s),
-            moddil_os::Event::Room(c) => Event::Room(c),
+            moddil_host::Event::Accepted(l, c) => Event::Accepted(l, c),
+            moddil_host::Event::Data(c, n) => Event::Data(c, n),
+            moddil_host::Event::Ended(c) => Event::Ended(c),
+            moddil_host::Event::Signal(s) => Event::Signal(s),
+            moddil_host::Event::Room(c) => Event::Room(c),
         })
         .collect()
 }
@@ -120,11 +120,11 @@ impl Start {
 }
 
 pub(crate) fn random() -> i64 {
-    moddil_os::random()
+    moddil_host::random()
 }
 
 pub(crate) fn wall_clock() -> i64 {
-    moddil_os::wall_clock()
+    moddil_host::wall_clock()
 }
 
 /// No GPU natively yet (`gpu.1`): no launch starts.
@@ -167,13 +167,13 @@ pub(crate) fn gpu_frame(out: &mut [i64; 8]) {
 }
 
 pub(crate) fn write_stderr(text: &str) {
-    moddil_os::write_stderr(text);
+    moddil_host::write_stderr(text);
 }
 
 pub(crate) fn write_stdout(text: &str) {
-    moddil_os::write_stdout(text);
+    moddil_host::write_stdout(text);
 }
 
 pub(crate) fn flush_stdout() {
-    moddil_os::flush_stdout();
+    moddil_host::flush_stdout();
 }

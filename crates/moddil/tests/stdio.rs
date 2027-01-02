@@ -274,7 +274,7 @@ fn much_output_and_many_tasks_output_is_whole_everywhere(runs: &Runs, _: &Path) 
     }
     // Enough to fill what standard output holds (64 KiB) many times over.
     assert_eq!(lines, 20_000, "{name}");
-    assert!(out.len() > 16 * moddil_os::BLOCK, "{name}");
+    assert!(out.len() > 16 * moddil_host::BLOCK, "{name}");
     assert!(out.ends_with('\n'), "{name}");
 
     let (code, out, err) = run(runs, "tasks", b"");

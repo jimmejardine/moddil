@@ -1,4 +1,4 @@
-# moddil-os
+# moddil-host
 
 ## What it is for
 
@@ -37,7 +37,7 @@ arrives as events that a runtime's scheduler puts into the channels a program wa
 
 ## How to check a change
 
-- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil-os` runs
+- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil-host` runs
   this crate's own tests.
 - `python tools/ci.py --wsl quick` when the change has Linux-specific parts.
 - A change reaches `conformance/2027/os` and `conformance/2027/main`.

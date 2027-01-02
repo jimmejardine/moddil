@@ -242,7 +242,7 @@ impl<'a> Natives<'a> {
                 let msg = crate::value::string_text(self.items, &args[1])
                     .unwrap_or_else(|| format!("{:?}", args[1]));
                 // After what standard output holds (`os.stdio.2`).
-                moddil_os::write_stderr(&format!("[{}] {msg}\n", op.level()));
+                moddil_host::write_stderr(&format!("[{}] {msg}\n", op.level()));
                 Value::Unit
             }
         })

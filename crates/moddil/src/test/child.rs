@@ -72,9 +72,9 @@ pub(crate) fn serve(
                         // Under each seed: a time limit is each run's.
                         say(&format!("start {index} {seed}"));
                         // What it writes on this thread is kept, to show with how it went.
-                        let ((observed, result), (out, said)) = moddil_os::capture(|| {
+                        let ((observed, result), (out, said)) = moddil_host::capture(|| {
                             let ran = tests.run(k, Options { seed, ..options });
-                            (ran, moddil_os::captured())
+                            (ran, moddil_host::captured())
                         });
                         let result = result.map_err(Stopped::native);
                         let mut run = judged(files, t, &observed, result, runner);

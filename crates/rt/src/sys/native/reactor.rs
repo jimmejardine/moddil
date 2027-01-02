@@ -1,8 +1,8 @@
 //! The parallel runtime's reactors, for a run of `main` (`os.1`): the threads that wait in the
-//! OS's waits for readiness (`moddil-os`'s [`moddil_os::net`], on `mio`) without the run's lock,
-//! and then, with it, put what came into the channels the program waits on and give the turns
-//! that frees to the ready tasks. So the OS's events come in while tasks run; the scheduler
-//! never asks for them itself ([`moddil_sched::Scheduler::set_reactor`]).
+//! OS's waits for readiness (`moddil-host`'s [`moddil_host::net`], on `mio`) without the run's
+//! lock, and then, with it, put what came into the channels the program waits on and give the turns
+//! that frees to the ready tasks. So the OS's events come in while tasks run; the scheduler never
+//! asks for them itself ([`moddil_sched::Scheduler::set_reactor`]).
 //!
 //! - **The run's reactor** has a thread of its own ([`Reactor`]). It has the listeners and the
 //!   signals, and it fires the timers: it waits until the earliest is due, and a timer set

@@ -16,7 +16,7 @@ moddil-ffi.workspace = true
 moddil-layout.workspace = true
 moddil-lower.workspace = true
 moddil-mir.workspace = true
-moddil-os.workspace = true
+moddil-host.workspace = true
 # The mods' C code a program reaches (`c_code`).
 moddil-project.workspace = true
 moddil-rt.workspace = true

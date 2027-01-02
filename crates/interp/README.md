@@ -9,7 +9,7 @@ a value that is not there).
 ## What it does not do
 
 - It compiles nothing. `moddil-cranelift`, `moddil-llvm` and `moddil-wasm` do.
-- It does not schedule tasks or talk to the OS itself: `moddil-sched` and `moddil-os`, which the
+- It does not schedule tasks or talk to the OS itself: `moddil-sched` and `moddil-host`, which the
   native runtime shares.
 - It gives no diagnostics: `moddil-check` asks it for a const's value, and says what went wrong.
 

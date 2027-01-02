@@ -3,8 +3,8 @@
 //! each run.
 
 use moddil_cast::{Fit, Low};
+use moddil_host::files::{CANCELLED, Files, NO_FS, OTHER};
 use moddil_mir::OsOp;
-use moddil_os::files::{CANCELLED, Files, NO_FS, OTHER};
 use moddil_sema::{LangType, Num};
 
 use super::Machine;
@@ -103,28 +103,28 @@ impl Machine<'_> {
                 self.copy_out(&values[0], &tree)
             }
             // Under a test, a number from a fixed sequence and the epoch, so a run replays.
-            OsOp::Random => Value::Int(self.of_os(4, |_| moddil_os::random().max(1))),
-            OsOp::WallClock => Value::Int(self.of_os(0, |_| moddil_os::wall_clock())),
+            OsOp::Random => Value::Int(self.of_os(4, |_| moddil_host::random().max(1))),
+            OsOp::WallClock => Value::Int(self.of_os(0, |_| moddil_host::wall_clock())),
 
             // The standard streams (`os.stdio.1`) and the terminal (`os.term.1`).
             OsOp::WriteStderr => {
-                moddil_os::write_stderr(&self.text(&values[0]));
+                moddil_host::write_stderr(&self.text(&values[0]));
                 Value::Unit
             }
             OsOp::WriteStdout => {
-                moddil_os::write_stdout(&self.text(&values[0]));
+                moddil_host::write_stdout(&self.text(&values[0]));
                 Value::Unit
             }
             OsOp::FlushStdout => {
-                moddil_os::flush_stdout();
+                moddil_host::flush_stdout();
                 Value::Unit
             }
             OsOp::StdinOpen => self.opened(|os| os.stdin().ok()),
             OsOp::TermOpen => self.opened(|os| os.terminal().ok()),
-            OsOp::TermSize => Value::Int(self.of_os(0, |_| moddil_os::term::size())),
+            OsOp::TermSize => Value::Int(self.of_os(0, |_| moddil_host::term::size())),
             OsOp::TermRaw => {
                 let on = int(0) != 0;
-                let set = self.of_os(false, |_| moddil_os::term::raw(on));
+                let set = self.of_os(false, |_| moddil_host::term::raw(on));
                 Value::Int(if set { 0 } else { -1 })
             }
 

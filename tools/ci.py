@@ -271,7 +271,7 @@ REACH = {
     "crates/gpu/src": "gpu",
     "crates/ffi/src": "ffi",
     "crates/sched/src": "concurrency",
-    "crates/os/src": "main os",
+    "crates/host/src": "main os",
     "reference/2027/prelude": EVERY_AREA,
     "reference/2027/core": EVERY_AREA,
 }

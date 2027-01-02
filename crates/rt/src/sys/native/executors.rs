@@ -398,11 +398,11 @@ impl Queues {
             return;
         }
         let work = g.work.clone();
-        let kept = moddil_os::kept();
+        let kept = moddil_host::kept();
         let w = std::thread::Builder::new()
             .name("moddil-blocking".to_string())
             .spawn(move || {
-                moddil_os::keep(kept);
+                moddil_host::keep(kept);
                 q.enter(Worker::new_fifo());
                 work(&q);
             })
@@ -546,11 +546,11 @@ pub(crate) fn start(
             .and_then(|c| c.get(i))
             .and_then(|&c| ids.iter().find(|id| id.id == c).copied());
         let priority = e.priority;
-        let kept = moddil_os::kept();
+        let kept = moddil_host::kept();
         let w = std::thread::Builder::new()
             .name(format!("moddil-executor-{id}"))
             .spawn(move || {
-                moddil_os::keep(kept);
+                moddil_host::keep(kept);
                 if let Some(core) = core {
                     core_affinity::set_for_current(core);
                 }

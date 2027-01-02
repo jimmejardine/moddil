@@ -1,5 +1,5 @@
 //! The platform of native code: tasks are coroutines on worker threads ([`baton`],
-//! [`executors`]), and the OS is `moddil-os`'s.
+//! [`executors`]), and the OS is `moddil-host`'s.
 
 pub(crate) mod baton;
 mod deque;

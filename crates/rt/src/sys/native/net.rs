@@ -1,4 +1,4 @@
-//! A run's sockets natively: `moddil-os`'s, which its threads use without the OS's lock.
+//! A run's sockets natively: `moddil-host`'s, which its threads use without the OS's lock.
 
 use std::sync::Arc;
 
@@ -63,11 +63,11 @@ pub(crate) fn close(id: usize) {
     with_net((), |_, n| n.close(id));
 }
 
-/// The run's sockets (`moddil-os`'s [`moddil_os::net::Net`]): each connection has a lock of
+/// The run's sockets (`moddil-host`'s [`moddil_host::net::Net`]): each connection has a lock of
 /// its own, so a task's read or write waits for no other's, and each of the parallel
 /// runtime's workers has a reactor ([`super::reactor`]).
 #[derive(Clone)]
-pub(crate) struct Net(pub(super) Arc<moddil_os::net::Net>);
+pub(crate) struct Net(pub(super) Arc<moddil_host::net::Net>);
 
 impl Net {
     /// A connection, on reactor `prefer` if that is a worker's.
@@ -78,7 +78,7 @@ impl Net {
     }
 
     /// Has connection `conn` follow the task that reads it to this worker's reactor, if
-    /// the worker has one and it is with another (`moddil_os`'s `Net::settle`): the task
+    /// the worker has one and it is with another (`moddil_host`'s `Net::settle`): the task
     /// was moved between workers since it last read. A receive the kernel still has for
     /// it is ended by a turn of the reactor it leaves, whose events `deliver` is given.
     pub(crate) fn follow(&self, conn: usize, deliver: impl FnOnce(Vec<Event>)) {

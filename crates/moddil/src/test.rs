@@ -127,7 +127,7 @@ pub(crate) fn test(
                 hash_seed,
                 timeout,
             };
-            moddil_os::capture(|| {
+            moddil_host::capture(|| {
                 hosts.run_tests_kept(
                     &checked.db,
                     program,
@@ -135,7 +135,7 @@ pub(crate) fn test(
                     &ready,
                     |k, seed, observed, result| {
                         // What the test wrote, which the host sent as it ran.
-                        let (out, said) = moddil_os::captured();
+                        let (out, said) = moddil_host::captured();
                         let t = &items.tests[tests[k]];
                         let result = result.map_err(|stop| match (stop, timeout) {
                             (moddil_wasm::Wasm::TimedOut, Some(limit)) => {
@@ -305,12 +305,12 @@ fn interpreted(
     // A trap in a function C calls ends the process: it says which test it was in.
     moddil_interp::running(Some(format!("test \"{}\"", items.tests[index].name)));
     // What it writes is kept, to show with how it went: it runs on this thread.
-    let (result, (out, said)) = moddil_os::capture(|| {
+    let (result, (out, said)) = moddil_host::capture(|| {
         let result =
             moddil_interp::run_test(db, program, index, options, &mut |file, range, value| {
                 observed.push((file, range, value.render(items)));
             });
-        (result, moddil_os::captured())
+        (result, moddil_host::captured())
     });
     moddil_interp::running(None);
     let mut run = judged(

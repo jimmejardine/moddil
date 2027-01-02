@@ -23,7 +23,7 @@ pub(crate) struct Pipe {
 
 #[cfg(target_os = "linux")]
 pub(crate) fn fifo(name: &str) -> String {
-    let dir = std::env::temp_dir().join(format!("moddil-os-cancel-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("moddil-host-cancel-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("a directory");
     let path = dir.join(name);
     let _ = std::fs::remove_file(&path);
@@ -52,7 +52,7 @@ pub(crate) fn pipe(name: &str) -> Pipe {
     use std::os::windows::io::FromRawHandle;
     use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_OUTBOUND;
     use windows_sys::Win32::System::Pipes::CreateNamedPipeW;
-    let path = format!(r"\\.\pipe\moddil-os-cancel-{}-{name}", std::process::id());
+    let path = format!(r"\\.\pipe\moddil-host-cancel-{}-{name}", std::process::id());
     let wide: Vec<u16> = path.encode_utf16().chain([0]).collect();
     // SAFETY: a new pipe's server end, with one instance, which `far` owns.
     let h = unsafe {
@@ -416,7 +416,7 @@ fn a_write_cancelled_part_of_the_way_leaves_the_position_past_what_it_wrote() {
     if threads() {
         return;
     }
-    let dir = std::env::temp_dir().join(format!("moddil-os-cancel-pos-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("moddil-host-cancel-pos-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("a directory");
     let mut files = Files::default();
     let id = files.open(AMBIENT, &dir.join("f").to_string_lossy(), WRITE);
@@ -455,7 +455,7 @@ fn a_write_cancelled_part_of_the_way_leaves_the_position_past_what_it_wrote() {
 fn a_walk_asked_to_end_stops_at_the_step_the_kernel_had_done() {
     use super::walk::WalkShared;
     use std::os::fd::IntoRawFd;
-    let dir = std::env::temp_dir().join(format!("moddil-os-cancel-walk-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("moddil-host-cancel-walk-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("a directory");
     std::fs::write(dir.join("f"), "f").expect("a file");
     let steps = [(dir.clone(), false), ("f".into(), true)];
@@ -501,7 +501,7 @@ fn walks_cancelled_as_the_ring_does_them_end_once() {
         eprintln!("skipped: no io_uring with openat2 here ({})", backend());
         return;
     }
-    let dir = std::env::temp_dir().join(format!("moddil-os-cancel-walks-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("moddil-host-cancel-walks-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("a/b/c")).expect("directories");
     std::fs::write(dir.join("a/b/c/f"), "f").expect("a file");
     let mut files = Files::default();

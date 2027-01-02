@@ -124,7 +124,7 @@ fn a_cancelled_task_ends_its_file_operation_everywhere(how: &[&str], way: &str) 
     use std::io::{BufRead, Read, Write};
     ensure_runtime();
     let project = repo().join("conformance/2027/main/cancelled");
-    eprintln!("file I/O: {}", moddil_os::aio::backend());
+    eprintln!("file I/O: {}", moddil_host::aio::backend());
     let parallel = &["run", "--runtime", "parallel"][..];
     let threads = way == "parallel_threads";
     if !can_run(how) {

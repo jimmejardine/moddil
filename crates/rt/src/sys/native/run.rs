@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, OnceLock};
 
-use moddil_os::interrupt::Interrupter;
+use moddil_host::interrupt::Interrupter;
 use moddil_sched::Held as _;
 
 use super::net::Net;

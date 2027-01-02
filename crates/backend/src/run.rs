@@ -123,13 +123,13 @@ impl Loaded<'_> {
         };
         let host = &host;
         // What the run writes is kept where this thread's writes are, if they are.
-        let kept = moddil_os::kept();
+        let kept = moddil_host::kept();
         let (status, text, observed, (record, shown_suppressed), leaked, parts, exit) =
             std::thread::scope(|s| {
                 std::thread::Builder::new()
                     .stack_size(STACK)
                     .spawn_scoped(s, move || {
-                        moddil_os::keep(kept);
+                        moddil_host::keep(kept);
                         // A new run, its tasks' threads joining this one's.
                         moddil_rt::begin_run();
                         // A run of `main` draws its hash seed from the OS unless given one; a
