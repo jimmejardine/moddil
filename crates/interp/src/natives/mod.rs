@@ -81,7 +81,8 @@ impl<'a> Natives<'a> {
             // A packed struct as its bits, and back (`num.packed.1`): of the trait's `Self`,
             // the first type argument.
             Intrinsic::Packed(op) => {
-                let self_ty = type_args.first().cloned().unwrap_or(Ty::Unit);
+                // (A refinement's are its base's.)
+                let self_ty = (type_args.first()).map_or(Ty::Unit, |t| self.items.plain(t));
                 match op {
                     PackedOp::ToBits => {
                         let bits = pack(self.items, &self_ty, &stack.deref(&args[0]));
@@ -136,7 +137,8 @@ impl<'a> Natives<'a> {
             // argument.
             Intrinsic::Convert(op) => {
                 let to = type_args.last().expect("the type converted to");
-                let v = crate::num::convert(op, &stack.deref(&args[0]), to);
+                let to = self.items.plain(to);
+                let v = crate::num::convert(op, &stack.deref(&args[0]), &to);
                 if op == ConvertOp::CheckedTo {
                     self.option(v)
                 } else {

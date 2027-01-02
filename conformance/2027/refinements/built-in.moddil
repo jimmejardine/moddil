@@ -1,0 +1,63 @@
+// covers: refine.base.1, refine.base.2, num.convert.1, num.packed.1
+
+/// What is built in for a type is there for a refinement of it.
+type Nib = u4 where self > 2;
+
+type Level = u8 where self > 1;
+
+type Near = f64 where self > 0.0;
+
+#[repr(packed)]
+#[derive(Copy, Clone, Debug)]
+struct Head {
+    kind: u4,
+    len: u12,
+    last: bool,
+}
+
+type Known = Head where self.kind > 0;
+
+test "a refined integer converts as its base" {
+    let n: Level = 200;
+    n.wrap::<i8>()  // => -56
+    ;
+    n.saturate::<i8>()  // => 127
+    ;
+    n.truncate::<u4>()  // => 8
+    ;
+    n.checked_to::<i8>()  // => None
+    ;
+    n.to::<int>()?  // => 200
+    ;
+    let k: Nib = 5;
+    k.truncate::<u4>()  // => 5
+}
+
+test "a refined float converts as its base" {
+    let x: Near = 4.0;
+    x.checked_to::<int>()  // => Some(4)
+    ;
+    x.to::<f32>()?  // => 4.0
+}
+
+fn bits_of<T: Packed<Bits = u17>>(x: T) -> u17 {
+    x.to_bits()
+}
+
+fn of_bits<T: Packed<Bits = u17>>(b: u17) -> T {
+    T::from_bits(b)  //~ trap
+}
+
+test "a refined packed struct is its base's bits" {
+    let k = Known::new(Head { kind: 3, len: 2, last: true }) ?! "a kind";
+    k.to_bits()  // => 65571
+    ;
+    bits_of(k)  // => 65571
+    ;
+    let back: Known = of_bits(65571);
+    back.len  // => 2
+}
+
+test "one made of bits is asked its predicate" {
+    let k: Known = of_bits(0);
+}

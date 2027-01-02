@@ -382,8 +382,11 @@ pub trait Numbers<'a, 'db: 'a>: Emit<'a, 'db> {
         d: &PlaceRef<Self>,
     ) -> Result<Val<Self>, CompileError> {
         let name = op.name();
+        // A refined number converts as its base's.
         let from = self.operand_ty(&args[0])?;
-        let to = targs.last().cloned().ok_or("the type converted to")?;
+        let from = self.items().plain(&from);
+        let to = targs.last().ok_or("the type converted to")?;
+        let to = self.items().plain(to);
         let (Some(fc), Some(tc)) = (self.num_code(&from), self.num_code(&to)) else {
             return unsupported(name);
         };

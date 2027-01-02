@@ -125,6 +125,7 @@ pub trait Calls<'a, 'db: 'a>: Emit<'a, 'db> {
         d: &PlaceRef<Self>,
     ) -> Result<Option<Self::Block>, CompileError> {
         let from = self.operand_ty(&args[0])?;
+        let from = self.items().plain(&from);
         let integer = |t: &Ty| match t {
             Ty::Int => true,
             Ty::Num(n) => !n.is_float(),
