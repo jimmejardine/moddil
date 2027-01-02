@@ -454,6 +454,9 @@ fn closure_mir<'db>(db: &'db dyn Db, owner: Owner<'db>, expr: u32) -> Body {
     if c.kind == moddil_sema::ClosureKind::FnOnce {
         b.scopes.push(ScopeItem::Local(env));
     }
+    // And the arguments are its own always: one a pattern takes nothing of (`_`) is dropped
+    // from here, as what a pattern leaves of one is.
+    b.scopes.push(ScopeItem::Local(args));
     for (k, cap) in types.captures(e).iter().enumerate() {
         let field = Place::local(env).field(k.fit::<u32>());
         match *cap {

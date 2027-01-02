@@ -1,4 +1,4 @@
-// covers: expr.closure.capture.1
+// covers: expr.closure.capture.1, expr.closure.call.1
 //
 // A closure called by value (`FnOnce`: a generic `f()`, a `Box<dyn FnOnce()>`, a task's closure)
 // drops what it owns, once, whether or not its body moves a capture out.
@@ -177,4 +177,41 @@ test "a sender a task's closure owns closes the channel when the task ends" {
         }
     });
     sum  // => 3
+}
+
+struct Pair {
+    a: Noisy,
+    b: Noisy,
+}
+
+fn give(drops: &UnsafeCell<int>, f: impl Fn(Noisy, Pair) -> int) -> int {
+    let one = |n| Noisy { drops: drops.get(), n };
+    f(one(1), Pair { a: one(2), b: one(3) })
+}
+
+test "an argument a closure's pattern takes nothing of, or a part of, is dropped once" {
+    let drops = UnsafeCell::new(0);
+    give(&drops, |_, _| 0)  // => 0
+    ;
+    count(&drops)  // => 3
+    ;
+    give(&drops, |_, Pair { a, .. }| a.n)  // => 2
+    ;
+    count(&drops)  // => 6
+    ;
+    give(&drops, |x, Pair { a: _, b }| x.n + b.n)  // => 4
+    ;
+    count(&drops)  // => 9
+    ;
+    // And where the closure is left by an error.
+    let r = try {
+        [1].parallel_map(|_| {
+            let refuse = |_: Noisy, n: int| {
+                if n > 0 { fail(Refused {}) }
+                n
+            };
+            refuse(Noisy { drops: drops.get(), n: 1 }, 1)?
+        })?
+    };
+    (r.is_err(), count(&drops))  // => (true, 10)
 }

@@ -94,6 +94,7 @@ fn g::{closure}(_1: (&mut int,), _2: (int,)) -> () {
         (*_1.0) = Add((*_1.0), _3);
         _0 = const ();
         StorageDead(_3);
+        StorageDead(_2);
         return;
     }
 
@@ -102,4 +103,5 @@ fn g::{closure}(_1: (&mut int,), _2: (int,)) -> () {
     }
 
     bb2 (cleanup): { goto -> bb1; }
+    bb3 (cleanup): { goto -> bb2; }
 }
