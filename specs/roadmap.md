@@ -437,8 +437,6 @@ the profiler L; [`toolchain.md`](toolchain.md))
 predicate in safe code is closed but P201 to P203, which a review found. The pass that removes
 checks still does not trust a refined place by its type: that waits for those, and for a review
 that finds none.
-- A closure written before the refined value it is given, in a call's arguments, does not take
-  its parameter's type from it.
 - The rules that refuse a trait are wider than they need be:
   - a refined iterator is no `Iterator` (`fn total(it: impl Iterator<Item = int>)` refuses
     one, though `for x in it` runs): it could be again for a base that holds no `&mut` borrow;

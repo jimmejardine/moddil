@@ -481,9 +481,11 @@ impl Checker<'_> {
             self.out.diagnostics.push(d);
         }
         let met = self.met_as_one(params, args);
+        let mut later = Vec::new();
         for (i, &a) in args.iter().enumerate() {
             match params.get(i) {
                 Some(_) if met.contains(&i) => {}
+                Some(t) if self.awaits_others(a, t) => later.push((a, t)),
                 Some(t) => {
                     self.check_arg(a, t);
                 }
@@ -492,6 +494,28 @@ impl Checker<'_> {
                 }
             }
         }
+        for (a, t) in later {
+            self.check_arg(a, t);
+        }
+    }
+
+    /// Whether argument `a`, given for a parameter of type `t`, is a closure one of whose
+    /// parameters is written with no type, and the bound it is given for does not say it yet:
+    /// it is checked after the other arguments, which may (`expr.closure.param.1`).
+    fn awaits_others(&mut self, a: ExprId, t: &Ty) -> bool {
+        let ExprKind::Closure { params, .. } = &self.body.exprs[a].kind else {
+            return false;
+        };
+        let untyped: Vec<bool> = params.iter().map(|(_, t)| t.is_none()).collect();
+        if !untyped.contains(&true) {
+            return false;
+        }
+        let (hints, _) = self.closure_hint(Some(t), untyped.len());
+        hints.iter().zip(untyped).any(|(h, untyped)| {
+            let table = &self.solver.table;
+            let unknown = |t: &Ty| matches!(t, Ty::Infer(_)) && table.lit_kind(t).is_none();
+            untyped && table.resolve(h).any(&unknown)
+        })
     }
 
     /// The arguments checked here, before the others, by index: borrows given for parameters
@@ -542,7 +566,7 @@ impl Checker<'_> {
             times += 1;
         }
         match to {
-            Ty::Infer(_) if !self.solver.table.is_literal(&to) => usize::MAX,
+            Ty::Infer(_) if self.solver.table.lit_kind(&to).is_none() => usize::MAX,
             _ => times,
         }
     }
@@ -1231,10 +1255,23 @@ impl Checker<'_> {
         }
         let mut order = Vec::new();
         let mut missing = Vec::new();
+        let mut later = Vec::new();
+        let (of, given): (Vec<Ty>, Vec<ExprId>) = (slots.iter().enumerate())
+            .filter_map(|(k, s)| s.map(|i| (params[k].clone(), args[i])))
+            .unzip();
+        let met: Vec<ExprId> = (self.met_as_one(&of, &given).into_iter())
+            .map(|i| given[i])
+            .collect();
         for (k, slot) in slots.iter().enumerate() {
             match slot {
                 Some(i) => {
-                    self.check_arg(args[*i], &params[k]);
+                    if met.contains(&args[*i]) {
+                        // Checked already.
+                    } else if self.awaits_others(args[*i], &params[k]) {
+                        later.push((args[*i], &params[k]));
+                    } else {
+                        self.check_arg(args[*i], &params[k]);
+                    }
                     order.push(super::ArgSlot::Arg(*i));
                 }
                 None if rest == Some(k)
@@ -1253,6 +1290,9 @@ impl Checker<'_> {
                     }
                 },
             }
+        }
+        for (a, t) in later {
+            self.check_arg(a, t);
         }
         for a in extra {
             self.infer(a);

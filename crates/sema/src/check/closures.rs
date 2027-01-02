@@ -94,7 +94,7 @@ impl Checker<'_> {
 
     /// The parameters' and result types the expected type `hint` gives a closure, from the bound
     /// on the type parameter it is passed for.
-    fn closure_hint(&mut self, hint: Option<&Ty>, n: usize) -> (Vec<Ty>, Option<Ty>) {
+    pub(super) fn closure_hint(&mut self, hint: Option<&Ty>, n: usize) -> (Vec<Ty>, Option<Ty>) {
         let Some(h) = hint.map(|h| self.norm(h)) else {
             return (Vec::new(), None);
         };

@@ -1,0 +1,75 @@
+// covers: expr.closure.param.1, refine.base.1
+
+// A closure takes its parameters' types from the call's other arguments, those after it too.
+
+type Head = Vec<int> where self.len() > 0;
+type Pos = int where self > 0;
+
+fn along<T>(f: impl Fn(&T) -> int, v: T) -> int {
+    f(&v)
+}
+
+fn change<T>(f: impl Fn(&mut T), v: &mut T) {
+    f(v);
+}
+
+fn chain<T, U>(f: impl Fn(T) -> U, g: impl Fn(U) -> int, v: T) -> int {
+    g(f(v))
+}
+
+fn named<T>(f: impl Fn(&T) -> int, v: T, more: int = 1) -> int {
+    f(&v) + more
+}
+
+fn both<T>(a: &mut T, b: &mut T, swapped: bool = true) {
+    if swapped {
+        swap(a, b);
+    }
+}
+
+fn total<I: Iterator>(f: impl Fn(I::Item) -> int, mut it: I) -> int {
+    let mut n = 0;
+    while let Some(x) = it.next() {
+        n += f(x);
+    }
+    n
+}
+
+test "of a value that is not refined" {
+    let v: Vec<int> = [1, 2, 3];
+    along(|x| x.len(), v.clone())  // => 3
+    ;
+    along(|x| *x + 1, 4)  // => 5
+    ;
+    total(|x| *x * 2, v.iter())  // => 12
+    ;
+    chain(|x| x.len(), |n| n + 1, v)  // => 4
+}
+
+test "of a refined one" {
+    let mut h = Head::new([1, 2]) ?! "a head";
+    change(|x| x.push(3), &mut h);
+    along(|x| x.len() + x[0], h)  // => 4
+    ;
+    let mut p = Pos::new(4) ?! "positive";
+    change(|n| {
+        *n = 5;
+    }, &mut p);
+    along(|n| *n + 1, p)  // => 6
+}
+
+test "by name" {
+    named(|x| x.len(), v: "four")  // => 5
+    ;
+    named(f: |x| *x + 1, v: 3, more: 2)  // => 6
+    ;
+    let mut p = Pos::new(4) ?! "positive";
+    let mut z = 9;
+    both(&mut p, b: &mut z);
+    p * 10 + z  // => 94
+}
+
+test "a refined value changed is asked" {
+    let mut h = Head::new([1, 2]) ?! "a head";
+    change(|x| x.clear(), &mut h);  //~ trap
+}

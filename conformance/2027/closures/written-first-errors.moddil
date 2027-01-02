@@ -1,0 +1,15 @@
+// covers: expr.closure.param.1
+
+// What the other arguments do not say is still not known, and what they say is held to.
+
+fn along<T>(f: impl Fn(&T) -> int, v: T) -> int {
+    f(&v)
+}
+
+fn unsaid(v: Vec<int>) -> int {
+    along(|x| x.size(), v)  //~ E0403
+}
+
+fn annotated(v: int) -> int {
+    along(|x: &bool| 1, v)  //~ E0201
+}
