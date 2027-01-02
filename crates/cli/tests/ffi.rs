@@ -135,7 +135,7 @@ fn a_cmake_library_is_linked_in() {
         let mut build = moddil();
         build
             .arg("build")
-            .arg(repo.join("crates/moddil/tests/cmake-lib"))
+            .arg(repo.join("crates/cli/tests/cmake-lib"))
             .arg("-o")
             .arg(&exe);
         if let Some(target) = target {
@@ -174,7 +174,7 @@ fn a_prebuilt_static_library_is_linked_in() {
             }
         }
     };
-    let src = repo.join("crates/moddil/tests/cmake-lib/geometry");
+    let src = repo.join("crates/cli/tests/cmake-lib/geometry");
     let mut configure: Vec<&std::ffi::OsStr> = vec!["-S".as_ref(), src.as_os_str()];
     configure.extend([
         "-B".as_ref(),

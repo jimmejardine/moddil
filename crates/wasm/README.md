@@ -30,7 +30,7 @@ host, and run in Node or a browser.
 
 - `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil-wasm`
   runs this crate's own tests.
-- The browser's tests are the CLI's `tests/web.rs` in `crates/moddil`.
+- The browser's tests are the CLI's `tests/web.rs` in `crates/cli`.
 
 ## In more detail
 

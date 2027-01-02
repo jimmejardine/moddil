@@ -32,7 +32,7 @@ compute shader with a workgroup for each tile.
 
 - `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil-gpu` runs
   this crate's own tests.
-- `cargo nextest run -p moddil --test gpu` lowers the kernels of whole programs, and `python
+- `cargo nextest run -p moddil-cli --test gpu` lowers the kernels of whole programs, and `python
   tools/ci.py quick gpu` holds what they compute to the reference.
 
 ## In more detail

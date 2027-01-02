@@ -23,5 +23,5 @@ TOML, CSV and CBOR.
 
 ## How to check a change
 
-- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil -E
+- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil-cli -E
   'test(/^serde::/)'` runs `tests/` natively, in parallel, on the interpreter and as WASM.

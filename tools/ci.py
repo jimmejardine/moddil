@@ -119,7 +119,7 @@ def cli_path():
 def moddil(*args):
     """The command line of the `moddil` command with `args`, the CLI built first (once)."""
     if not _cli:
-        if not run("cargo", "build", "-q", "-p", "moddil"):
+        if not run("cargo", "build", "-q", "-p", "moddil-cli"):
             sys.exit("the `moddil` command did not build")
         _cli.append(str(cli_path()))
     return [_cli[0], *args]
@@ -199,7 +199,7 @@ def prime():
     `checked`), so a `moddil` built again starts with none, and each of the tests that run at
     once, a `moddil` process on a program of the standard mods, checked all of them itself:
     ten seconds alone, near thirty beside the others. The tests' `moddil` is the one the
-    workspace's tests are built with, not `cargo build -p moddil`'s (their features differ),
+    workspace's tests are built with, not `cargo build -p moddil-cli`'s (their features differ),
     so it is run where the tests' build left it. A check that fails here fails in the tests."""
     exe = cli_path()
     if exe.is_file():
@@ -276,7 +276,7 @@ REACH = {
     "reference/2027/core": EVERY_AREA,
 }
 # The CLI's tests of the projects, which name each project's test for its directory.
-PROJECTS = ROOT / "crates" / "moddil" / "tests" / "projects.rs"
+PROJECTS = ROOT / "crates" / "cli" / "tests" / "projects.rs"
 # Files every package depends on: a change to one runs every package's tests.
 WORKSPACE_FILES = {"Cargo.toml", "Cargo.lock", "rust-toolchain.toml"}
 SUITE = ROOT / "conformance" / "2027"
@@ -377,10 +377,10 @@ def affected(paths, targets):
             if (ROOT / path).is_file():
                 moddil_files.add(path)
         if path in WORKSPACE_FILES or parts[0] == ".config":
-            pkgs |= names - {"moddil"}
+            pkgs |= names - {"moddil-cli"}
         elif parts[0] == "crates" and len(parts) > 2 and parts[1] in crates:
             name = crates[parts[1]]
-            if name == "moddil":
+            if name == "moddil-cli":
                 notes.add("the CLI changed: its tests run in the `test` step")
             else:
                 pkgs.add(name)
@@ -422,7 +422,7 @@ def bad_targets(targets):
 
 
 def step_quick(targets=()):
-    # The CLI (`crates/moddil`) is built only for a change to a mod, an example or the tour,
+    # The CLI (`crates/cli`) is built only for a change to a mod, an example or the tour,
     # whose projects' tests it runs: its other tests build and run whole projects, in
     # browsers and Python too, and the layout check uses the formatter's example instead.
     pkgs, run_areas, meta, moddil_files, projects, notes = affected(changed_paths(), targets)
@@ -442,9 +442,9 @@ def step_quick(targets=()):
     elif nextest():
         filters = ["package({})".format(p) for p in sorted(pkgs)]
         if projects:
-            filters.append("(package(moddil) & binary(projects) & test(/^({})::/))"
+            filters.append("(package(moddil-cli) & binary(projects) & test(/^({})::/))"
                            .format("|".join(projects)))
-            pkgs = pkgs | {"moddil"}
+            pkgs = pkgs | {"moddil-cli"}
         if suite:
             # An area is one test, or, a long one, a module of them (`main::part1`).
             filters.append("(package(moddil-conformance) & test(/^(r#)?({})(::.*)?$/))"
@@ -465,7 +465,7 @@ def step_quick(targets=()):
             ok = run("cargo", "test", "-p", "moddil-conformance", "--test", "suite", "--",
                      *suite) and ok
         if projects:
-            ok = run("cargo", "test", "-p", "moddil", "--test", "projects", "--",
+            ok = run("cargo", "test", "-p", "moddil-cli", "--test", "projects", "--",
                      *[name + "::" for name in projects]) and ok
     for n in notes:
         print("note: " + n)
@@ -475,7 +475,7 @@ def step_quick(targets=()):
 def step_tour():
     # The standard mods check together through the umbrella mod
     # mods/moddil, which nothing else checks as a whole. The tour itself, tour/shorty, is checked
-    # and its tests run in the test step (crates/moddil/tests/projects.rs).
+    # and its tests run in the test step (crates/cli/tests/projects.rs).
     return run(*moddil("check", "mods/moddil"))
 
 
@@ -493,7 +493,7 @@ def gives(what, out, value):
 def mandelbulb():
     # The Mandelbulb's CPU preview (specs/examples/mandelbulb.md) lights the same 386 pixels on
     # every platform (floats are IEEE 754, their functions from libm). Its tests run in the test
-    # step (crates/moddil/tests/projects.rs).
+    # step (crates/cli/tests/projects.rs).
     return gives("the preview", captured(*moddil("run", "examples/mandelbulb")), "386")
 
 

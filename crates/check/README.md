@@ -35,5 +35,5 @@ this compiler.
 ## How to check a change
 
 - `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil-check`
-  runs this crate's own tests, and `cargo nextest run -p moddil -E 'test(cache)'` the cache's
+  runs this crate's own tests, and `cargo nextest run -p moddil-cli -E 'test(cache)'` the cache's
   through the CLI.

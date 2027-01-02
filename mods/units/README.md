@@ -23,5 +23,5 @@ The packs of units of measure a program names its units from: `si`, `information
 
 ## How to check a change
 
-- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil -E
+- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil-cli -E
   'test(/^units::/)'` runs `tests/` natively, in parallel, on the interpreter and as WASM.

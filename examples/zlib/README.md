@@ -76,7 +76,7 @@ Some details worth noticing:
   can't read it.
 - **WASM doesn't run C yet.** `moddil test --wasm examples/zlib` is refused ("runs only in native
   code").
-- **CI:** `crates/moddil/tests/projects.rs` runs the tests natively and on the interpreter, and
+- **CI:** `crates/cli/tests/projects.rs` runs the tests natively and on the interpreter, and
   checks that WASM refuses them.
 
 ## To do

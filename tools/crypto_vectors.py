@@ -244,7 +244,7 @@ def generate(args):
     with open(OUT, 'w', encoding='utf-8', newline='\n') as h:
         h.write('\n'.join(lines))
     if not args.no_fmt:
-        subprocess.run(['cargo', 'run', '-q', '-p', 'moddil', '--', 'fmt', OUT], cwd=ROOT, check=True)
+        subprocess.run(['cargo', 'run', '-q', '-p', 'moddil-cli', '--', 'fmt', OUT], cwd=ROOT, check=True)
     print(f'{len(consts)} files, {total // 1024} KB of cases')
 
 

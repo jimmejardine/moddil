@@ -25,7 +25,7 @@ ML-DSA.
 
 ## How to check a change
 
-- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil -E
+- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil-cli -E
   'test(/^crypto::/)'` runs `tests/` natively, in parallel, on the interpreter and as WASM.
 - Three projects test it: `tests/`, `api-tests/` (each key and algorithm, with Wycheproof's cases),
   and `vectors/` (published answers).

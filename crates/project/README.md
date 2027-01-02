@@ -30,7 +30,7 @@ compiler takes.
 - `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil-project`
   runs this crate's own tests.
 - A change to what a manifest means reaches `conformance/2027/modules` and the CLI's
-  `tests/projects.rs` in `crates/moddil`.
+  `tests/projects.rs` in `crates/cli`.
 
 ## In more detail
 

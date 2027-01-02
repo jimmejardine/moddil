@@ -11,7 +11,7 @@ Chrome, Python).
 - It is a dev-dependency only, and depends on no crate of the workspace: a helper that needed one
   could not be used by that crate's own unit tests.
 - It knows no `moddil`: it runs the programs it is given, and a helper that runs Moddil belongs in
-  the crate whose tests use it (the CLI's is `crates/moddil/tests/common`).
+  the crate whose tests use it (the CLI's is `crates/cli/tests/common`).
 
 ## Where to start reading
 

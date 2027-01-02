@@ -9,7 +9,7 @@ each test expects.
 ## What it does not do
 
 - It holds no test: they are the `.moddil` files under `conformance/`.
-- It is not how a user's tests run: that is `moddil test`, in `crates/moddil`.
+- It is not how a user's tests run: that is `moddil test`, in `crates/cli`.
 
 ## Where to start reading
 

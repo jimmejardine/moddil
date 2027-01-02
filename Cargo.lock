@@ -1159,38 +1159,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "moddil"
-version = "0.0.0"
-dependencies = [
- "ariadne",
- "cc",
- "clap",
- "moddil-backend",
- "moddil-cast",
- "moddil-check",
- "moddil-cranelift",
- "moddil-env",
- "moddil-ffi",
- "moddil-fmt",
- "moddil-gpu",
- "moddil-host",
- "moddil-interp",
- "moddil-layout",
- "moddil-llvm",
- "moddil-lsp",
- "moddil-mir",
- "moddil-project",
- "moddil-py",
- "moddil-sema",
- "moddil-syntax",
- "moddil-test-support",
- "moddil-wasm",
- "serde_json",
- "sha2",
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "moddil-backend"
 version = "0.0.0"
 dependencies = [
@@ -1248,6 +1216,38 @@ dependencies = [
  "rusqlite",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "moddil-cli"
+version = "0.0.0"
+dependencies = [
+ "ariadne",
+ "cc",
+ "clap",
+ "moddil-backend",
+ "moddil-cast",
+ "moddil-check",
+ "moddil-cranelift",
+ "moddil-env",
+ "moddil-ffi",
+ "moddil-fmt",
+ "moddil-gpu",
+ "moddil-host",
+ "moddil-interp",
+ "moddil-layout",
+ "moddil-llvm",
+ "moddil-lsp",
+ "moddil-mir",
+ "moddil-project",
+ "moddil-py",
+ "moddil-sema",
+ "moddil-syntax",
+ "moddil-test-support",
+ "moddil-wasm",
+ "serde_json",
+ "sha2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

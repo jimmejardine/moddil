@@ -8,7 +8,7 @@ stubs.
 
 ## What it does not do
 
-- It builds nothing: the CLI compiles the texts and makes the wheel (`crates/moddil/src/wheel.rs`).
+- It builds nothing: the CLI compiles the texts and makes the wheel (`crates/cli/src/wheel.rs`).
 - It does not embed Python in a Moddil program: the bindings go one way.
 
 ## Where to start reading
@@ -25,13 +25,13 @@ stubs.
   written (`src/tests.rs`, which keeps the three texts of a small mod).
 - An instance that a trapped call could have changed is given up, so Python never sees a value its
   refinements or invariants do not hold of (`call_body` in `src/glue.rs`, `ffi.python.2`).
-- A wheel built from the texts imports and runs: `crates/moddil/tests/python.rs`.
+- A wheel built from the texts imports and runs: `crates/cli/tests/python.rs`.
 
 ## How to check a change
 
 - `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil-py` runs
   this crate's own tests.
-- `cargo nextest run -p moddil --test python` builds a wheel, installs it and runs it, where there is a
+- `cargo nextest run -p moddil-cli --test python` builds a wheel, installs it and runs it, where there is a
   Python.
 
 ## In more detail

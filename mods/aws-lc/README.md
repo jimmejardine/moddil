@@ -27,7 +27,7 @@ as a Moddil mod: the C library, and safe functions over it.
 
 ## How to check a change
 
-- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil -E
+- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil-cli -E
   'test(/^aws_lc::/)'` runs `tests/`, which hold each function to published vectors.
 - `mods/crypto` and `mods/net` are built on it: run their tests too.
 

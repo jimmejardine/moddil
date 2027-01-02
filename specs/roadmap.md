@@ -144,7 +144,7 @@ it says)
   - what it costs that every failing function writes its error's type;
   - how much lowering a tracked function once per call site grows a kernel's WGSL.
 
-**P23. Documentation tooling** (`crates/syntax`, `crates/sema`, `crates/moddil`; L;
+**P23. Documentation tooling** (`crates/syntax`, `crates/sema`, `crates/cli`; L;
 [`docs.md`](docs.md))
 - `moddil doc`'s pages as fragments the site includes ([`web.md`](web.md)): today it writes
   Markdown, a file a module.
@@ -169,7 +169,7 @@ it says)
   to `#[no_alloc]` ([`freestanding.md`](freestanding.md)). It waits for those profiles, of which
   none is built.
 
-**P39. Live update, the first step** (`crates/cranelift`, `crates/moddil`; XL, in stages;
+**P39. Live update, the first step** (`crates/cranelift`, `crates/cli`; XL, in stages;
 [`build-times.md`](build-times.md)). An indirection table in native debug builds, then
 `moddil run --watch`, then swaps of changed bodies at suspension points. The later steps of
 `build-times.md`'s staging become items of their own.
@@ -184,7 +184,7 @@ it says)
 - Sends without a copy past a size (`io_uring`'s `SEND_ZC`), measured through a network card:
   through the loopback the kernel copies all the same.
 
-**P43. The LLVM release backend** (`crates/llvm`, `crates/moddil`; XL as a whole, each part M or
+**P43. The LLVM release backend** (`crates/llvm`, `crates/cli`; XL as a whole, each part M or
 L; [`compiler.md`: Backends](compiler.md#backends)). Release builds are LLVM's where one is
 installed, lowered from instance MIR on one pinned LLVM major version. Left:
 - An LLVM where the work is checked: CI's runners install none, so its conformance runner and
@@ -219,7 +219,7 @@ installed, lowered from instance MIR on one pinned LLVM major version. Left:
   - AArch64: `raise` and the landing in the runtime are not written. Mach-O objects and COFF
     for AArch64 are not read, so a release build there is `--backend cranelift`'s.
 
-**P44. Python beyond the first bindings** (`crates/py`, `crates/moddil`; each L)
+**P44. Python beyond the first bindings** (`crates/py`, `crates/cli`; each L)
 - `async` functions as `asyncio` awaitables, on Moddil's executor.
 - More than one call into Moddil at a time (free-threaded CPython's separate pools).
 - `moddil bind --lang python`.
@@ -255,7 +255,7 @@ the conformance suite's core tests are validated against it.
 - Header import through libclang (`#[c_import]`), with annotation overlays.
 - C code in a program built as WASM.
 
-**P60. `moddil bench`** (`crates/moddil`; L). Benchmarks with budgets that fail CI, as
+**P60. `moddil bench`** (`crates/cli`; L). Benchmarks with budgets that fail CI, as
 `ci.py bench` does for the runtime's own (`crates/bench/benches/runtime/budgets.toml`). The
 HFT hot path's latency is measured this way, not checked by the compiler
 ([`examples/hft-platform.md`](examples/hft-platform.md)).
@@ -290,7 +290,7 @@ allocation sites. The compiler gives each type a trace of the `Rc`s it holds; th
 the live allocations, and at a run's end, or when asked, finds those reachable only from each
 other.
 
-**P76. The lockfile** (`crates/project`, `crates/moddil`; M;
+**P76. The lockfile** (`crates/project`, `crates/cli`; M;
 [`packages-and-supply-chain.md`](packages-and-supply-chain.md))
 - A build whose mod's tree or C code differs from `moddil.lock` says so: nothing checks a build
   against the lock today.
@@ -354,7 +354,7 @@ done on:
   the gdb test where gdb is not installed.
 - What a call costs has not been measured on AArch64 Linux.
 
-**P120. Building for another target** (`crates/moddil`, `crates/ffi`, `crates/cranelift`,
+**P120. Building for another target** (`crates/cli`, `crates/ffi`, `crates/cranelift`,
 `crates/project`; XL; [`targets.md`](targets.md)). `moddil build --target` refuses a target
 that is not the host's. A cross build needs:
 - the runtime library for the target (`moddil-rt-main` built for it, found by its triple);
@@ -395,7 +395,7 @@ blocks, task interleavings) come after it.
 - Fault points in a program's own code (`BUGGIFY`, an effect that does nothing in production).
 - A `SimDisk`'s directory renamed once a file in it is written, and its links.
 
-**P131. Tests that cannot have changed are not run** (`crates/moddil`, `crates/sema`; L; after
+**P131. Tests that cannot have changed are not run** (`crates/cli`, `crates/sema`; L; after
 P151; [`testing.md`: Test impact and caching](testing.md#test-impact-and-caching))
 - A record on disk of what each test's run depended on (the bodies and signatures it reached,
   its seed, the runner), so a change to a body reruns only the tests that reach it. `moddil
@@ -435,7 +435,7 @@ P151; [`testing.md`: Test impact and caching](testing.md#test-impact-and-caching
   - EXIF's orientation, and a picture read or written a part at a time.
 - A diff of two large texts in linear space: `text::diff` keeps Myers' whole trace.
 
-**P133. Tools a project expects to find** (`crates/moddil`, `editors/`; each M, the linter and
+**P133. Tools a project expects to find** (`crates/cli`, `editors/`; each M, the linter and
 the profiler L; [`toolchain.md`](toolchain.md))
 - `moddil lint` and `moddil fix` ([Linter](toolchain.md#linter)).
 - A profiler ([Profiler](toolchain.md#profiler)).
@@ -590,7 +590,7 @@ function of 1,000 `let`s is checked in about 2 s (a debug compiler), then made n
   once its time allows.
 
 **P151. The cache of checked mods and the cache process** (`crates/sema`, `crates/mir`,
-`crates/interp`, `crates/moddil`; each M or L; layers 1 and 2 of
+`crates/interp`, `crates/cli`; each M or L; layers 1 and 2 of
 [`build-times.md`: Cached builds](build-times.md#cached-builds)). With a release compiler, a
 program on the umbrella `mods/moddil` (28 mods) takes 9 to 11 s to check first, 0.06 s
 unchanged, and 0.45 s after a change to its own mod. Left:
@@ -620,7 +620,7 @@ unchanged, and 0.45 s after a change to its own mod. Left:
   ([`build-times.md`: Budgets](build-times.md#budgets)).
 
 **P152. The cache of built code** (`crates/mir`, `crates/cranelift`, `crates/llvm`, `crates/wasm`,
-`crates/interp`, `crates/moddil`; each L; layer 2 of
+`crates/interp`, `crates/cli`; each L; layer 2 of
 [`build-times.md`: Cached builds](build-times.md#cached-builds)). A run's, a test's and a debug
 build's native code is kept as an object a mod, so a changed program compiles only the changed
 mods' code; a release build by LLVM links an object a mod too, each keyed by its module's text
@@ -726,11 +726,11 @@ Decided:
 - `alloc` stays safe. Each allocator fails or traps on a size or alignment it cannot serve,
   with a test for each allocator in the repository.
 
-**P157. The checks' time** (`tools/ci.py`, `crates/conformance`, `crates/moddil` `tests/`; each
+**P157. The checks' time** (`tools/ci.py`, `crates/conformance`, `crates/cli` `tests/`; each
 M). The `test` step is about 4,000 test-seconds on 32 cores: the projects on each runner 1,100,
 the browser's 700, the conformance suite 700, the CLI's commands 640, standard input and output
 470.
-- A project's `native` and `parallel` tests (`crates/moddil/tests/projects.rs`) run one after
+- A project's `native` and `parallel` tests (`crates/cli/tests/projects.rs`) run one after
   the other, behind a lock on a file a project, so the second reads the code the first kept
   (measured: 1,270 test-seconds to 1,030).
 - `moddil test --interp` runs a project's tests on a thread each: it runs them one after
@@ -741,7 +741,7 @@ the browser's 700, the conformance suite 700, the CLI's commands 640, standard i
   builds with different features, each with a cache of its own, so the standard mods are
   checked twice (14 s).
 
-**P159. The cache process runs from a copy of the compiler** (`crates/moddil`
+**P159. The cache process runs from a copy of the compiler** (`crates/cli`
 `cache_process.rs`, `reference/2027` and [`build-times.md`](build-times.md) where they describe
 it; M). A cache process started from a build directory (`target/debug/moddil.exe`) holds that
 file on Windows, so the next build of the compiler fails at its link, and the process never
@@ -762,7 +762,7 @@ sees the new compiler it is meant to end for.
   copy is left after `stop`.
 
 **P160. Memory that runs out in native code is a trap** (`crates/rt`, `crates/cranelift`,
-`crates/moddil`; M; `alloc.try.1`). `Vec::<u8>::with_capacity(1 << 60)` ends a native run with
+`crates/cli`; M; `alloc.try.1`). `Vec::<u8>::with_capacity(1 << 60)` ends a native run with
 Rust's `memory allocation of … bytes failed`, which `moddil test` reports as a crash of the
 backend; WASM ends with `unreachable`. The system allocator's failure becomes a trap of its own
 class with the call's site, on every runner; the `try_` forms go on failing with `OutOfMemory`.
@@ -833,8 +833,6 @@ generator.
 document that names a crate; L as one change, by a script; the choice of each name is the
 user's). Found by the codebase review of January 2027. A crate is renamed in one commit: its
 directory, its package, every `use`, `ci.py`'s `REACH` and the documents.
-- `moddil` is the language, the CLI's crate (`crates/moddil`) and the umbrella mod
-  (`mods/moddil`): the crate becomes `moddil-cli`, its binary still `moddil`.
 - `moddil-sema` (46,000 lines) and `moddil-mir` (34,000) are each several crates under one
   name: `sema` is names, types, traits, effects, units and the derives' templates; `mir` is
   the IR, the ownership checker, the removal of proved checks and the making of instances.
@@ -1017,7 +1015,7 @@ runs real programs). Cloudflare Pages, with Astro (Starlight) for the site and, 
 [`toolchain.md`](toolchain.md#playground-learning-without-a-repl)'s budget.
 
 **P59. The Mandelbulb browser program** as an exported `Flight` the page drives, in the Svelte
-app (`crates/wasm`, `crates/moddil`, `mods/gpu`, `mods/web`, `examples/mandelbulb`; XL).
+app (`crates/wasm`, `crates/cli`, `mods/gpu`, `mods/web`, `examples/mandelbulb`; XL).
 `examples/mandelbulb/web/app/src/App.svelte` says what `Flight` is: `Flight.new(context)` (a
 promise), `frame(input, dt)` each animation frame, `camera()` and `set_camera`, `set_power`,
 `set_iterations` and `max_steps()`, with `Camera` and `Input` plain objects. It needs:
@@ -1033,7 +1031,7 @@ promise), `frame(input, dt)` each animation frame, `camera()` and `set_camera`, 
   canvas, overlay and input listeners now, and the frame loop is Moddil's
   (`Window::next_frame`), not the page's.
 - Then `web/` reshaped around `Flight`, the app built in CI, and a browser test of it beside
-  `crates/moddil/tests/web.rs`'s.
+  `crates/cli/tests/web.rs`'s.
 
 **P70. Deeper Mandelbulb zoom by perturbation** (`examples/mandelbulb`; L). The flight stops
 1e-4 from the surface, where a pixel is about `f32`'s step near the bulb (2.4e-7): the formula

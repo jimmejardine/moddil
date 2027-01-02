@@ -20,6 +20,6 @@ The names of `core::gpu` a program draws with, and the machine's GPU: the root c
 
 ## How to check a change
 
-- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil -E
+- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil-cli -E
   'test(/^gpu::/)'` runs `tests/` natively, in parallel, on the interpreter and as WASM.
 - The compiler's side is tested by `conformance/2027/gpu` and the CLI's `gpu` tests.

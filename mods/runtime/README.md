@@ -25,5 +25,5 @@ What `main` is given and reaches the OS by: the root capabilities (`root`), the 
 
 ## How to check a change
 
-- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil -E
+- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil-cli -E
   'test(/^runtime::/)'` runs `tests/` natively, in parallel, on the interpreter and as WASM.

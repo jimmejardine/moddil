@@ -1,5 +1,5 @@
 [package]
-name = "moddil"
+name = "moddil-cli"
 description = "The moddil command"
 readme = "README.md"
 version.workspace = true

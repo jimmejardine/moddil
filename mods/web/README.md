@@ -20,4 +20,4 @@ wheel and the size.
 ## How to check a change
 
 - It has no tests of its own, since it runs only in a page: `examples/mandelbulb/web` uses it, and
-  the CLI's browser tests (`cargo nextest run -p moddil --test web`) run that.
+  the CLI's browser tests (`cargo nextest run -p moddil-cli --test web`) run that.

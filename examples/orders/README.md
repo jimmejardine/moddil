@@ -38,5 +38,5 @@ item name and one too long), and then what the priced ones come to in cents, 333
 - **Topologies** ([`topology.toml`](topology.toml), `dist.topology.1`, `dist.retry.2`): the
   API's calls get a five-second deadline and two retries from the topology, under every mode.
 
-CI runs its tests on every runner (`crates/moddil/tests/projects.rs`) and the program under each
+CI runs its tests on every runner (`crates/cli/tests/projects.rs`) and the program under each
 topology in the examples step (`python tools/ci.py examples`), checking the receipts are the same.

@@ -1,4 +1,4 @@
-# moddil
+# moddil-cli
 
 ## What it is for
 
@@ -27,7 +27,7 @@ libraries and wheels, formats and documents them, and starts the language server
 
 ## How to check a change
 
-- `cargo nextest run -p moddil -E 'test(<name>)'` for the tests a change reaches; the whole of it is
+- `cargo nextest run -p moddil-cli -E 'test(<name>)'` for the tests a change reaches; the whole of it is
   `python tools/ci.py test`.
 
 ## In more detail

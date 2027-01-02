@@ -1,7 +1,7 @@
 // covers: os.stdio.1, os.stdio.2, os.stdio.3
 
 // What a program does with standard output, standard error and standard input, a case an
-// argument: `crates/moddil/tests/stdio.rs` runs each on every runner, built, and built as
+// argument: `crates/cli/tests/stdio.rs` runs each on every runner, built, and built as
 // WASM, and reads what comes out.
 
 use moddil::io::{Lines, NotText, Stderr, Stdin, Stdout, eprintln, flush, lines, print, println};

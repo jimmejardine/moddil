@@ -23,9 +23,9 @@
   tests after it did not run.
 - If the change touches `mods/`, `tour/` or `examples/`, `quick` runs the CLI's tests of the
   changed project (`compress::native` and so on) and the conformance areas whose tests depend
-  on the mod, not what else depends on it. If it touches the CLI (`crates/moddil`), `quick`
+  on the mod, not what else depends on it. If it touches the CLI (`crates/cli`), `quick`
   does not exercise it: while working, run the CLI's tests the change reaches
-  (`cargo nextest run -p moddil -E 'test(<name>)'`), not the whole `test` step.
+  (`cargo nextest run -p moddil-cli -E 'test(<name>)'`), not the whole `test` step.
 - If the change touches what removes checks from compiled code (`crates/mir/src/proven.rs` and
   the files under `proven/`, `marks.rs`, `inline.rs`), run `python tools/ci.py verify` too,
   before the merge: the tests that run compiled code, with each check the pass proved kept, so
@@ -37,7 +37,7 @@
 - Run the steps inside WSL (`--wsl`) only when the change has Linux-specific parts.
 - The `fmt` step also checks the Moddil sources (the prelude, `core`, `mods/`, `tour/`, `examples/`,
   `conformance/`) are in `moddil fmt`'s layout: format a `.moddil` file you write or change with
-  `cargo run -p moddil -- fmt <file>`. A conformance marker (`//~ E0201`, `// =>`) goes on the
+  `cargo run -p moddil-cli -- fmt <file>`. A conformance marker (`//~ E0201`, `// =>`) goes on the
   line the diagnostic or value is reported at, as the layout breaks it.
 
 ## The crates' READMEs

@@ -371,7 +371,7 @@ def generate(args):
         h.write('\n'.join(out))
     print(f'{len(names)} names, {len(entries)} zones, {os.path.getsize(OUT)} bytes: {OUT}')
     if not args.no_fmt:
-        subprocess.run(['cargo', 'run', '-q', '-p', 'moddil', '--', 'fmt', OUT], cwd=ROOT,
+        subprocess.run(['cargo', 'run', '-q', '-p', 'moddil-cli', '--', 'fmt', OUT], cwd=ROOT,
                        check=True)
 
 

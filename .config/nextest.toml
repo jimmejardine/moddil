@@ -27,14 +27,14 @@ priority = 100
 hardware-gpu = { max-threads = 3 }
 
 [[profile.default.overrides]]
-filter = 'package(moddil) & binary(web) & test(/^kernels_run_on_a_hardware_gpu_as_on_the_simulator::/)'
+filter = 'package(moddil-cli) & binary(web) & test(/^kernels_run_on_a_hardware_gpu_as_on_the_simulator::/)'
 test-group = 'hardware-gpu'
 priority = 90
 
 [[profile.default.overrides]]
-filter = 'package(moddil) & binary(web)'
+filter = 'package(moddil-cli) & binary(web)'
 priority = 90
 
 [[profile.default.overrides]]
-filter = 'package(moddil) & binary(projects) & test(/::interp$/)'
+filter = 'package(moddil-cli) & binary(projects) & test(/::interp$/)'
 priority = 80

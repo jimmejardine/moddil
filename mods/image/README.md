@@ -22,6 +22,6 @@ Pictures: `Pixels` in memory, read from and written as PNG and JPEG, all in Modd
 
 ## How to check a change
 
-- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil -E
+- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil-cli -E
   'test(/^image::/)'` runs `tests/` natively, in parallel, on the interpreter and as WASM.
 - The pictures the tests read are made by the scripts in `tests/gen`.

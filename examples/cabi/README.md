@@ -101,9 +101,9 @@ calling side as `c/main.c` checks the called side. It also calls Moddil back (`t
 
 ## Where it is checked
 
-- `crates/moddil/tests/ffi.rs` builds the library, checks the header's prototypes, compiles
+- `crates/cli/tests/ffi.rs` builds the library, checks the header's prototypes, compiles
   `c/main.c` with the system's C compiler, and runs it.
-- `crates/moddil/tests/projects.rs` runs the Moddil tests natively and on the MIR interpreter,
+- `crates/cli/tests/projects.rs` runs the Moddil tests natively and on the MIR interpreter,
   and checks that WASM refuses them.
 
 For exporting to Python, with `#[export(python)]` and `moddil build --wheel`, see

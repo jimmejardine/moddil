@@ -109,7 +109,7 @@ macro_rules! c_projects {
 c_projects! {
     cabi => "examples/cabi",
     zlib => "examples/zlib",
-    cmake_lib => "crates/moddil/tests/cmake-lib",
+    cmake_lib => "crates/cli/tests/cmake-lib",
     aws_lc => "mods/aws-lc/tests",
     net_tls => "mods/net/tls-tests",
 }

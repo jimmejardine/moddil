@@ -261,7 +261,7 @@ def write(path, lines, args):
     with open(path, 'w', encoding='utf-8', newline='\n') as h:
         h.write('\n'.join(lines))
     if not args.no_fmt:
-        subprocess.run(['cargo', 'run', '-q', '-p', 'moddil', '--', 'fmt', path], cwd=ROOT,
+        subprocess.run(['cargo', 'run', '-q', '-p', 'moddil-cli', '--', 'fmt', path], cwd=ROOT,
                        check=True)
 
 

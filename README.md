@@ -48,8 +48,8 @@ real programs, each built and tested in CI.
 With the workspace built (see [Building](#building)):
 
 ```
-cargo run -p moddil -- run examples/mandelbulb                   # the CPU preview
-cargo run -p moddil -- run examples/fmsynth -- --out demo.wav    # the benchmark, and a WAV to listen to
+cargo run -p moddil-cli -- run examples/mandelbulb                   # the CPU preview
+cargo run -p moddil-cli -- run examples/fmsynth -- --out demo.wav    # the benchmark, and a WAV to listen to
 ```
 
 ## Layout
@@ -100,8 +100,8 @@ test "add" {
 ```
 
 ```
-cargo run -p moddil -- run hello.moddil     # prints 5
-cargo run -p moddil -- test hello.moddil    # test "add" ... ok
+cargo run -p moddil-cli -- run hello.moddil     # prints 5
+cargo run -p moddil-cli -- test hello.moddil    # test "add" ... ok
 ```
 
 A test checks values in two ways: `// =>` states the value of the expression before it, and
@@ -124,7 +124,7 @@ moddil lsp       the language server, for an editor
 ```
 
 The rest (`fetch`, `lock`, `audit`, `contracts`, `doc`, `explain`) are listed in
-[`crates/moddil/README.md`](crates/moddil/README.md); see [`crates/README.md`](crates/README.md)
+[`crates/cli/README.md`](crates/cli/README.md); see [`crates/README.md`](crates/README.md)
 for the crates.
 
 ## Licence

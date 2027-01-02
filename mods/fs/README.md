@@ -26,5 +26,5 @@ The file system as an effect, `Fs`: files read and written, directories, metadat
 
 ## How to check a change
 
-- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil -E
+- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil-cli -E
   'test(/^fs::/)'` runs `tests/` natively, in parallel, on the interpreter and as WASM.

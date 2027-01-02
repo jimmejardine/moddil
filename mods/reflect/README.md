@@ -22,5 +22,5 @@ A type's description at run time, for a type that asks for it: `#[derive(Reflect
 
 ## How to check a change
 
-- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil -E
+- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil-cli -E
   'test(/^reflect::/)'` runs `tests/` natively, in parallel, on the interpreter and as WASM.

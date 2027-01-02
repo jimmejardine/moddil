@@ -1,6 +1,6 @@
 // covers: test.out.1, test.cap.1
 
-// Tests that take `Stdio` and write: `crates/moddil/tests/stdio.rs` reads what `moddil test`
+// Tests that take `Stdio` and write: `crates/cli/tests/stdio.rs` reads what `moddil test`
 // then shows with each. One of them traps.
 
 use moddil::io::{Stderr, Stdout, eprintln, println};

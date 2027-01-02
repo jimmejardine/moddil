@@ -21,6 +21,6 @@ The state tasks share and change: `Mutex`, `RwLock`, `Condvar`, `Once` and `Atom
 
 ## How to check a change
 
-- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil -E
+- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil-cli -E
   'test(/^sync::/)'` runs `tests/` natively, in parallel, on the interpreter and as WASM.
 - The parallel runtime is what finds a race: run the project's `parallel` test many times.

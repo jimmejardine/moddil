@@ -113,7 +113,7 @@ test "the start, on the simulator" {
     }
 }
 
-// The browser test (`crates/moddil/tests/web.rs`) compares its first frame, drawn on the GPU,
+// The browser test (`crates/cli/tests/web.rs`) compares its first frame, drawn on the GPU,
 // with this one.
 test "the first frame of flight, on the simulator" {
     with Gpu = gpu::simulator() {

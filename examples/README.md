@@ -28,14 +28,14 @@ moddil test examples/fmsynth                         # any example's own tests
 
 How CI checks them:
 - **Their tests** (`moddil test`) run on every runner: native, native in parallel, the MIR
-  interpreter and WASM (`crates/moddil/tests/projects.rs`).
+  interpreter and WASM (`crates/cli/tests/projects.rs`).
 - **The examples step** (`python tools/ci.py examples`) runs the Mandelbulb's preview, which
   lights the same 386 pixels everywhere, and the FM synthesizer natively and in WASM, whose demo
   WAVs must be the same bytes with the expected sample sum, and the orders under each of their
   topologies, whose receipts must be the same.
 - **The interop examples** are built and called from their other side: cabi's library from C
-  (`crates/moddil/tests/ffi.rs`), python's wheel from Python (`crates/moddil/tests/python.rs`);
-  the Mandelbulb's kernel runs in a browser (`crates/moddil/tests/web.rs`).
+  (`crates/cli/tests/ffi.rs`), python's wheel from Python (`crates/cli/tests/python.rs`);
+  the Mandelbulb's kernel runs in a browser (`crates/cli/tests/web.rs`).
 
 ## To come
 

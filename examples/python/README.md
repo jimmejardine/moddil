@@ -60,10 +60,10 @@ take C pieces and give a status, C glue against the stable ABI, and the stubs.
 
 ## Where it is checked
 
-- `crates/moddil/tests/python.rs` builds the wheel, installs it with `pip` into a temporary
+- `crates/cli/tests/python.rs` builds the wheel, installs it with `pip` into a temporary
   directory, and runs `py/check.py`. On CI (where `CI` is set) it fails rather than skips if
   Python or numpy is missing.
-- `crates/moddil/tests/projects.rs` runs the Moddil tests natively, on the MIR interpreter, and as
+- `crates/cli/tests/projects.rs` runs the Moddil tests natively, on the MIR interpreter, and as
   WASM.
 
 ## To do

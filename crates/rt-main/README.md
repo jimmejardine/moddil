@@ -18,14 +18,14 @@ object.
 ## What must stay true
 
 - The exit code is the program's, or 70 after a trap (`TRAPPED` in `src/lib.rs`).
-- A built program behaves as a run of it does: `crates/moddil/tests/projects.rs` builds and
+- A built program behaves as a run of it does: `crates/cli/tests/projects.rs` builds and
   runs each project.
 
 ## How to check a change
 
 - `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil-rt-main`
   runs this crate's own tests.
-- `cargo nextest run -p moddil -E 'test(built)'` runs built programs.
+- `cargo nextest run -p moddil-cli -E 'test(built)'` runs built programs.
 
 ## In more detail
 

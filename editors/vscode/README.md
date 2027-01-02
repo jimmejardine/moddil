@@ -10,7 +10,7 @@ binding's inferred type, the parameter an argument is for, and the calls that su
 
 ## Using it
 
-1. Build `moddil` and put it on your `PATH` (`cargo install --path crates/moddil`), or set
+1. Build `moddil` and put it on your `PATH` (`cargo install --path crates/cli`), or set
    `moddil.server.path` to it.
 2. In this directory, `npm install`; then open the directory in VS Code and press F5 for a window
    with the extension, or run `npx @vscode/vsce package` for a `.vsix` to install.

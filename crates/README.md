@@ -11,7 +11,7 @@ what is still to build is in the [roadmap](../specs/roadmap.md#roadmap).
 
 ```
 cargo build --workspace
-cargo run -p moddil -- --version
+cargo run -p moddil-cli -- --version
 python tools/ci.py             # every CI step on this machine: fmt, clippy, deny, test, links
 python tools/ci.py --wsl       # the same steps in WSL (Linux); --all runs both
 ```
@@ -58,7 +58,7 @@ python tools/ci.py --wsl       # the same steps in WSL (Linux); --all runs both
 | [`host/`](host/README.md) | `moddil-host` | The host's side of `core::os` for the runtimes written in Rust (the MIR interpreter, and moddil-rt natively): sockets, arguments, standard error, randomness and signals |
 | [`rt-wasm/`](rt-wasm/README.md) | `moddil-rt-wasm` | `moddil-rt` built for wasm32: the runtime a WASM module shares its memory with |
 | [`project/`](project/README.md) | `moddil-project` | Reads a program from disk: the manifest, the module tree, dependencies by path |
-| [`moddil/`](moddil/README.md) | `moddil` | The `moddil` command |
+| [`cli/`](cli/README.md) | `moddil-cli` | The `moddil` command |
 | [`env/`](env/README.md) | `moddil-env` | The environment variables moddil reads (`MODDIL_CACHE`, …): each named, described and read in one place, and the page of the reference that lists them |
 | [`cast/`](cast/README.md) | `moddil-cast` | Conversions between number types that say what becomes of a value that does not fit: no crate writes an `as` that can drop bits or a sign |
 | [`test-support/`](test-support/README.md) | `moddil-test-support` | What the crates' tests share, a dev-dependency only: the repository's root, directories and files to write into, the walk over `.moddil` files, the grammar corpus's cases, programs run to their end or talked to while they run, and the probes for Node with JSPI, Chrome and Python (each asked once a process). It depends on no crate of the workspace, so every crate's tests can take it |
@@ -106,7 +106,7 @@ moddil-bench         backend, check, project, sema, syntax
 moddil-cranelift     backend, cast, check, env, ffi, layout, lower, mir, rt, sema, syntax
 moddil-llvm          backend, cast, check, env, layout, lower, mir, rt, sema, syntax
 moddil-wasm          backend, cast, check, cranelift, env, host, layout, mir, rt, sema, syntax
-moddil               backend, cast, check, cranelift, env, ffi, fmt, gpu, host, interp, llvm, lsp, mir, project, py, sema, syntax, wasm
+moddil-cli           backend, cast, check, cranelift, env, ffi, fmt, gpu, host, interp, llvm, lsp, mir, project, py, sema, syntax, wasm
 moddil-conformance   backend, cast, check, cranelift, ffi, interp, llvm, mir, project, sema, syntax, wasm
 ```
 <!-- crate-graph:end -->

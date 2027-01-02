@@ -23,6 +23,6 @@ Calls between components: the `Remote` effect a component's client calls through
 
 ## How to check a change
 
-- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil -E
+- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil-cli -E
   'test(/^remote::/)'` runs `tests/` natively, in parallel, on the interpreter and as WASM.
 - Its tests simulate a network, so they run under the deterministic runtime only.

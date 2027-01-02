@@ -22,5 +22,5 @@ Numbers of any size: `BigInt`, and `Rational`, an exact fraction.
 
 ## How to check a change
 
-- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil -E
+- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil-cli -E
   'test(/^num::/)'` runs `tests/` natively, in parallel, on the interpreter and as WASM.
