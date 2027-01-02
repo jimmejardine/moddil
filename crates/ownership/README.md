@@ -19,8 +19,11 @@ a call gives no type without a size, and no length, that the body it calls canno
 
 - `diagnostics` and `has_errors` in `src/lib.rs`: what the front end and these checks find in a
   program.
-- `src/borrowck.rs`: moves, loans and what leaves a body, with the analyses they ask in
-  `src/borrowck/`.
+- `src/borrowck.rs`: moves and loans, followed through a body from block to block. What it asks is
+  in `src/borrowck/`: `src/borrowck/facts.rs` (what each loan is of, and what a value may hold),
+  `src/borrowck/calls.rs` (what a call keeps and gives back), `src/borrowck/keeping.rs` (what a
+  place comes to keep), `src/borrowck/leaving.rs` (what may leave the body),
+  `src/borrowck/memory.rs` (where an allocator's memory goes) and `src/borrowck/escapes.rs`.
 - `src/linear.rs`: values that must be consumed.
 - `src/sized.rs` and `src/lengths.rs`: the types and the lengths a call gives.
 

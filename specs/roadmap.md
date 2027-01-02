@@ -816,9 +816,6 @@ L, the others M; `alloc.view.1`)
 January 2027. A type whose methods all read and write one large set of fields has no part that can
 be read or tested alone. Each is divided into components with private state and a narrow interface,
 not into files of the same `impl`.
-- The ownership checker's `Checker` (`crates/ownership` `borrowck.rs`, 22 fields) has its loans, its
-  liveness and its states apart, and its rules are still one `impl` of 2,500 lines: what a
-  call lends and keeps, and what leaves the body, each ask only some of it.
 - `impl Builder` (`crates/mir` `build/`, 29 fields): what a refined value was lent as its base
   (`lent_on`, `lent_asked`, `asking`, `placing`). `impl Pass` (`proven.rs`), `impl Translator`
   (`crates/wasm` `clif.rs`), `impl Collector` (`crates/sema` `collect/mod.rs`, what its derive
