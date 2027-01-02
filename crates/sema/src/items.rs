@@ -12,8 +12,10 @@ use crate::ids::{
 use crate::ty::TraitRef;
 use crate::{Diagnostic, Ty};
 
+mod consts;
 mod questions;
 
+pub(crate) use consts::ConstValues;
 pub(crate) use questions::COPY_CAP;
 pub use questions::{Lang, LangIds, LangTrait, LangType};
 
@@ -54,21 +56,8 @@ pub struct ItemTree {
     pub target: Option<moddil_syntax::target::Target>,
     /// The functions, including methods of traits and impls, in source order.
     pub fns: IdVec<FnId, FnSig>,
-    /// The value of each free `int` const item whose initialiser folds from its syntax, by its
-    /// function's index, or why it does not (`generic.const.3`): what types may name.
-    pub const_values: std::collections::BTreeMap<FnId, Result<i64, String>>,
-    /// The value of each free const item of another type a const parameter may have (`bool`,
-    /// `char`, `&str`, a struct or an enum), folded from its syntax, by its function's index, or
-    /// why it does not (`generic.const.5`): what a const argument may name.
-    pub const_data: std::collections::BTreeMap<FnId, Result<crate::ty::ConstValue, String>>,
-    /// The value of each call in a length (`generic.const.4`), by its file and where it starts
-    /// and ends there, evaluated before the program is collected, or why it has none.
-    pub length_calls:
-        std::collections::BTreeMap<(FileId, u32, u32), Result<crate::Evaluated, String>>,
-    /// The value of each free const item whose initialiser is code and which a const argument
-    /// may name (`generic.const.5`), by its file and name, as running it gave it before the
-    /// program is collected, or why it has none.
-    pub const_evals: std::collections::BTreeMap<(FileId, String), Result<crate::Evaluated, String>>,
+    /// The values of its const items.
+    pub(crate) consts: ConstValues,
     /// The structs and enums.
     pub adts: IdVec<AdtId, AdtDef>,
     /// The `type` items: aliases and refinements.

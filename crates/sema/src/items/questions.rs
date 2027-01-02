@@ -427,9 +427,7 @@ impl ItemTree {
         range: TextRange,
     ) -> Option<Result<crate::Evaluated, String>> {
         let file = self.modules[module].file?;
-        self.length_calls
-            .get(&(file, range.start, range.end))
-            .cloned()
+        self.consts.call(file, range)
     }
 
     /// As [`ItemTree::call_value`], for a call in a length: its value is an `int`.

@@ -457,7 +457,7 @@ impl Collector<'_> {
     /// What derive function `f` reads.
     pub(super) fn reads(&self, f: FnId) -> Reads {
         self.derivers
-            .get(&f)
+            .get(f)
             .map(|(_, module, node)| {
                 reads_of(
                     node,

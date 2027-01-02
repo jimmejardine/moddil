@@ -45,7 +45,7 @@ fn param_name(node: &SyntaxNode) -> String {
 }
 
 /// The template a derive function's body holds: its one `impl` item.
-fn template_impl(node: &SyntaxNode) -> Option<SyntaxNode> {
+pub(super) fn template_impl(node: &SyntaxNode) -> Option<SyntaxNode> {
     let body = node.child(K::BLOCK)?;
     let items: Vec<SyntaxNode> = body
         .descendants_of(|k| k == K::IMPL_ITEM)
@@ -71,7 +71,7 @@ impl Collector<'_> {
             .traits
             .get(t)
             .and_then(|d| d.derive_by)
-            .or_else(|| self.derive_by_names.get(&t).map(|_| FnId::UNKNOWN))
+            .or_else(|| self.derivers.is_named(t).then_some(FnId::UNKNOWN))
     }
 
     /// Trait `i`'s `#[derive_by(f)]` (`attr.derive-by.1`): `f` is a derive function of this
@@ -89,7 +89,7 @@ impl Collector<'_> {
         }
         if let Some((name, range)) = derive_by_attr(node) {
             let f = match self.tree.path(self.module, &[name.as_str()]) {
-                Ok((Def::Fn(f), 1)) if self.derivers.contains_key(&f) => Some(f),
+                Ok((Def::Fn(f), 1)) if self.derivers.has(f) => Some(f),
                 _ => None,
             };
             match f {
@@ -177,13 +177,6 @@ impl Collector<'_> {
         sig
     }
 
-    /// The template of derive function `f`, which is `node`: looked for in its body once,
-    /// however many impls are derived by it.
-    fn template_of(&mut self, f: FnId, node: &SyntaxNode) -> Option<SyntaxNode> {
-        let found = self.templates.entry(f);
-        found.or_insert_with(|| template_impl(node)).clone()
-    }
-
     /// The methods of impl `index`, a derive of a trait whose derive function `f` is a
     /// template, or an impl `f`'s `#[derive_for]` makes (`for_types`): each of the template's
     /// methods, collected where the template is, with its parameter and `Self` naming the type it
@@ -198,10 +191,10 @@ impl Collector<'_> {
         let imp = &self.tree.impls[index];
         let (self_ty, trait_ref) = (&imp.self_ty.clone(), imp.trait_ref.clone());
         let (mut assoc, origin) = (imp.assoc.clone(), imp.origin);
-        let Some((src, module, node)) = self.derivers.get(&f).cloned() else {
+        let Some((src, module, node)) = self.derivers.get(f).cloned() else {
             return;
         };
-        let Some(template) = self.template_of(f, &node) else {
+        let Some(template) = self.derivers.template(f) else {
             return;
         };
         // The function's signature is collected after the impls: its parameter is read here.

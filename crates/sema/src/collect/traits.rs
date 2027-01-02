@@ -63,8 +63,8 @@ impl Collector<'_> {
         };
         let index = self.tree.traits.next_id();
         self.declare(src, &name, Def::Trait(index), vis, name_range);
-        if let Some(d) = super::templates::derive_by_attr(node) {
-            self.derive_by_names.insert(index, d);
+        if super::templates::derive_by_attr(node).is_some() {
+            self.derivers.name(index);
         }
         let placements = self.placement_attr(src, node);
         self.tree.traits.push(TraitDef {

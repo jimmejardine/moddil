@@ -860,7 +860,7 @@ pub(crate) fn const_name(
 fn const_named(scope: &Scope, segs: &[String]) -> Option<Result<i64, String>> {
     let names: Vec<&str> = segs.iter().map(String::as_str).collect();
     match scope.tree.path(scope.module, &names) {
-        Ok((Def::Fn(f), n)) if n == segs.len() => scope.tree.const_values.get(&f).cloned(),
+        Ok((Def::Fn(f), n)) if n == segs.len() => scope.tree.consts.int(f),
         _ => None,
     }
 }
@@ -918,7 +918,7 @@ impl crate::constvalue::Consts for ScopeConsts<'_, '_> {
     }
 
     fn item(&mut self, f: FnId) -> Option<Result<ConstValue, String>> {
-        self.0.tree.const_data.get(&f).cloned()
+        self.0.tree.consts.other(f)
     }
 
     fn call(&mut self, range: TextRange) -> Option<Result<crate::Evaluated, String>> {
@@ -965,7 +965,7 @@ fn value_arg(t: &ast::Type, scope: &Scope) -> Option<Result<ConstValue, String>>
                 })))
             })
         }
-        Named::Const(f) => scope.tree.const_data.get(&f).cloned(),
+        Named::Const(f) => scope.tree.consts.other(f),
         Named::Struct(_) => None,
     }
 }

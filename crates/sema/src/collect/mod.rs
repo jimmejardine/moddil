@@ -12,7 +12,6 @@
 
 use crate::items::{LangTrait, LangType};
 use moddil_cast::Fit;
-use std::collections::HashMap;
 
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{Parse, SyntaxKind as K, SyntaxNode, TextRange};
@@ -32,6 +31,8 @@ use crate::{
 
 mod adts;
 mod attrs;
+mod consts;
+mod derivers;
 pub(crate) mod implied;
 mod lengths;
 pub(crate) mod parts;
@@ -47,6 +48,7 @@ pub(crate) use sigs::{error_type, param_names, sources};
 mod traits;
 pub(crate) mod units;
 
+use derivers::Derivers;
 use report::Reporter;
 
 /// The prelude's source, followed by the built-in `core` mod's modules
@@ -81,10 +83,8 @@ struct Base {
     derived: Parse,
     /// [`Collector::core_modules`].
     core_modules: Vec<(usize, ModuleId)>,
-    /// [`Collector::derivers`]: the prelude's.
-    derivers: HashMap<FnId, Site>,
-    /// [`Collector::derive_for`].
-    derive_for: HashMap<(Src, TextRange), FnId>,
+    /// The prelude's derive functions.
+    derivers: Derivers,
 }
 
 fn base() -> &'static Base {
@@ -103,8 +103,7 @@ fn base() -> &'static Base {
             tree,
             derived,
             core_modules: c.core_modules,
-            derivers: c.derivers,
-            derive_for: c.derive_for,
+            derivers: c.derivers.without_names(),
         }
     });
     &BASE
@@ -400,11 +399,7 @@ struct Left {
     /// [`Collector::core_modules`].
     core_modules: Vec<(usize, ModuleId)>,
     /// [`Collector::derivers`].
-    derivers: HashMap<FnId, Site>,
-    /// [`Collector::derive_for`].
-    derive_for: HashMap<(Src, TextRange), FnId>,
-    /// [`Collector::derive_by_names`].
-    derive_by_names: HashMap<TraitId, (String, TextRange)>,
+    derivers: Derivers,
     /// [`Collector::extern_fns`].
     extern_fns: std::collections::HashSet<(Src, TextRange)>,
 }
@@ -417,11 +412,8 @@ pub(crate) struct Beneath {
     expansion: Expansion,
     /// [`Left::file_modules`].
     file_modules: IdVec<FileId, ModuleId>,
-    /// [`Left::derivers`], those of its files: each one's function, file, module and where
-    /// its node is.
-    derivers: Vec<(FnId, FileId, ModuleId, TextRange)>,
-    /// [`Left::derive_by_names`].
-    derive_by_names: Vec<(TraitId, (String, TextRange))>,
+    /// [`Left::derivers`], those of its files.
+    derivers: derivers::Kept,
     /// [`Left::extern_fns`].
     extern_fns: Vec<(Src, TextRange)>,
     /// [`odd_named`].
@@ -439,25 +431,12 @@ impl Beneath {
     /// is not in a file.
     pub(crate) fn of(db: &dyn Db, program: Program) -> Option<Beneath> {
         let left = &collected(db, program).left;
-        let base = base();
-        let mut derivers = Vec::new();
-        for (f, (src, module, node)) in &left.derivers {
-            match src {
-                Src::File(file) => derivers.push((*f, *file, *module, node.text_range())),
-                Src::Prelude if base.derivers.contains_key(f) => {}
-                _ => return None,
-            }
-        }
-        derivers.sort_unstable_by_key(|d| d.0);
-        let mut derive_by_names: Vec<_> = left.derive_by_names.clone().into_iter().collect();
-        derive_by_names.sort_unstable_by_key(|d| d.0);
         let mut extern_fns: Vec<_> = left.extern_fns.iter().copied().collect();
         extern_fns.sort_unstable_by_key(|(s, r)| (*s, r.start, r.end));
         Some(Beneath {
             expansion: derived(db, program).0.clone(),
             file_modules: left.file_modules.clone(),
-            derivers,
-            derive_by_names,
+            derivers: left.derivers.keep(&base().derivers)?,
             extern_fns,
             odd: odd_named(db, program).clone(),
             tags: tags::tag_items(db, program).clone(),
@@ -480,21 +459,16 @@ fn collected(db: &dyn Db, program: Program) -> Collected {
     // are the only ones read.
     if let (Some(kept), Some(beneath)) = (program.kept_read(db), kept_beneath(db, program)) {
         let base = base();
-        let mut derivers = base.derivers.clone();
-        for (f, file, module, range) in &beneath.derivers {
-            let root = parse(db, file_source(db, program, *file)).syntax();
-            if let Some(node) = node_at(&root, K::FN_ITEM, *range) {
-                derivers.insert(*f, (Src::File(*file), *module, node));
-            }
-        }
+        let node = |file, range| {
+            let root = parse(db, file_source(db, program, file)).syntax();
+            node_at(&root, K::FN_ITEM, range)
+        };
         return Collected {
             tree: kept.items.clone(),
             left: Left {
                 file_modules: beneath.file_modules.clone(),
                 core_modules: base.core_modules.clone(),
-                derivers,
-                derive_for: base.derive_for.clone(),
-                derive_by_names: beneath.derive_by_names.iter().cloned().collect(),
+                derivers: base.derivers.with(&beneath.derivers, &node),
                 extern_fns: beneath.extern_fns.iter().copied().collect(),
             },
         };
@@ -557,8 +531,6 @@ fn collect(
             c.file_modules = left.file_modules;
             c.core_modules = left.core_modules;
             c.derivers = left.derivers;
-            c.derive_for = left.derive_for;
-            c.derive_by_names = left.derive_by_names;
             c.extern_fns = left.extern_fns;
             // What was found in the mod's files while they were empty is of no program.
             let files = program.files(db);
@@ -578,10 +550,8 @@ fn collect(
             let mut c = Collector::new(base.tree.clone(), expansion);
             c.core_modules.clone_from(&base.core_modules);
             c.derivers.clone_from(&base.derivers);
-            c.derive_for.clone_from(&base.derive_for);
             let evaluated = lengths::length_calls(db, program);
-            c.tree.length_calls.clone_from(&evaluated.calls);
-            c.tree.const_evals.clone_from(&evaluated.items);
+            (c.tree.consts).evaluated(&evaluated.calls, &evaluated.items);
             c.program_modules(program.files(db), program.mods(db));
             c
         }
@@ -655,8 +625,6 @@ fn collect(
         file_modules: c.file_modules,
         core_modules: c.core_modules,
         derivers: c.derivers,
-        derive_for: c.derive_for,
-        derive_by_names: c.derive_by_names,
         extern_fns: c.extern_fns,
     };
     (c.tree, left)
@@ -728,19 +696,10 @@ struct Collector<'a> {
     /// The built-in `core` mod's modules: where each one's source starts in the prelude's, and
     /// the module.
     core_modules: Vec<(usize, ModuleId)>,
-    /// Each derive function (`comptime.derive.1`), by index among the functions: its source,
-    /// its module and its node.
-    derivers: HashMap<FnId, (Src, ModuleId, SyntaxNode)>,
-    /// Each derive function's `#[derive_for(…)]` (`comptime.derive.for.1`), by the
-    /// attribute's source and range: the function, whose template each impl it makes is.
-    derive_for: HashMap<(Src, TextRange), FnId>,
-    /// The template of each derive function asked for it ([`Collector::template_methods`]).
-    templates: HashMap<FnId, Option<SyntaxNode>>,
+    /// The derive functions (`comptime.derive.1`).
+    derivers: Derivers,
     /// While a template's methods are collected: what its parameter is.
     template: Option<crate::items::Template>,
-    /// Each trait's `#[derive_by(f)]`, by the trait's index: the name it gives, before it is
-    /// resolved.
-    derive_by_names: HashMap<TraitId, (String, TextRange)>,
     /// The functions declared in `extern "C"` blocks (`ffi.extern.1`), by source and node.
     extern_fns: std::collections::HashSet<(Src, TextRange)>,
     /// The first struct or enum this collector adds.
@@ -757,11 +716,8 @@ impl<'a> Collector<'a> {
             derived: false,
             file_modules: IdVec::default(),
             core_modules: Vec::new(),
-            derivers: HashMap::new(),
-            derive_for: HashMap::new(),
-            templates: HashMap::new(),
+            derivers: Derivers::default(),
             template: None,
-            derive_by_names: HashMap::new(),
             extern_fns: std::collections::HashSet::new(),
             first_adt: usize::MAX,
         }
@@ -884,7 +840,7 @@ impl Collector<'_> {
     /// (`comptime.derive.for.1`), if one did.
     fn derive_for_of(&self, range: TextRange) -> Option<FnId> {
         match self.reporter.origin_src(range) {
-            Some(made_by) => self.derive_for.get(&made_by).copied(),
+            Some(made_by) => self.derivers.made_for(made_by),
             None => None,
         }
     }
@@ -1174,12 +1130,8 @@ impl Collector<'_> {
         self.const_values(first_free, &nodes.fns);
         for (k, (src, module, node)) in nodes.fns.iter().enumerate() {
             if templates::is_deriver(node) {
-                self.derivers
-                    .insert(FnId::new(first_free + k), (*src, *module, node.clone()));
-                if let Some((range, _)) = derive::derive_for_attr(node) {
-                    let made_by = (*src, range);
-                    self.derive_for.insert(made_by, FnId::new(first_free + k));
-                }
+                let f = FnId::new(first_free + k);
+                self.derivers.add(f, (*src, *module, node.clone()));
             }
         }
         first_free
@@ -1267,7 +1219,7 @@ impl Collector<'_> {
             if node.kind() == K::CONST_ITEM {
                 let sig = self.const_sig(node, *src);
                 self.tree.fns[FnId::new(first_free + k)] = sig;
-            } else if self.derivers.contains_key(&FnId::new(first_free + k)) {
+            } else if self.derivers.has(FnId::new(first_free + k)) {
                 let sig = self.deriver_sig(node, *src);
                 self.tree.fns[FnId::new(first_free + k)] = sig;
             } else if parts::is_part(node) {
@@ -1448,65 +1400,6 @@ impl Collector<'_> {
             self.tree.fns.push(FnSig::free(name, *src, *module, vis));
         }
         first
-    }
-
-    /// The value of each free `int` const item whose initialiser folds from its syntax
-    /// (`generic.const.3`), the first of `fns` being function `first`.
-    fn const_values(&mut self, first: usize, fns: &[Site]) {
-        let consts: HashMap<FnId, (ModuleId, SyntaxNode)> = fns
-            .iter()
-            .enumerate()
-            .filter(|(_, (src, _, node))| {
-                node.kind() == K::CONST_ITEM
-                    && src.is_file()
-                    && node
-                        .children()
-                        .find_map(ast::Type::cast)
-                        .is_some_and(|t| t.syntax().text() == "int")
-            })
-            .map(|(k, (_, module, node))| (FnId::new(first + k), (*module, node.clone())))
-            .collect();
-        // With those of the tree this is collected on, which an initialiser may name.
-        let mut done = std::mem::take(&mut self.tree.const_values);
-        for &f in consts.keys() {
-            let _ = fold_const(&self.tree, &consts, &mut done, f, &mut Vec::new());
-        }
-        self.tree.const_values = done;
-    }
-
-    /// The value of each free const item of a type a const parameter may have other than `int`
-    /// (`bool`, `char`, `&str`, a struct or an enum), folded from its initialiser
-    /// (`generic.const.5`), the first of `fns` being function `first`.
-    fn const_data(&mut self, first: usize, fns: &[Site]) {
-        let mut consts = HashMap::new();
-        for (k, (src, module, node)) in fns.iter().enumerate() {
-            if node.kind() != K::CONST_ITEM || !src.is_file() {
-                continue;
-            }
-            self.enter(*src, *module);
-            if let Some(ty) = node
-                .children()
-                .find_map(ast::Type::cast)
-                .and_then(|t| self.const_param_ty(&t))
-                .filter(|t| *t != Ty::Int)
-            {
-                consts.insert(FnId::new(first + k), (*module, node.clone(), ty));
-            }
-        }
-        let mut items = ItemConsts {
-            tree: &self.tree,
-            consts: &consts,
-            // With those of the tree this is collected on.
-            done: self.tree.const_data.clone(),
-            seen: Vec::new(),
-            module: ModuleId::new(0),
-        };
-        let mut keys: Vec<FnId> = consts.keys().copied().collect();
-        keys.sort_unstable();
-        for f in keys {
-            let _ = items.fold(f);
-        }
-        self.tree.const_data = items.done;
     }
 
     fn report_found(&mut self, found: Vec<validate::Found>) {
@@ -2334,127 +2227,4 @@ fn type_order(types: &[(Src, ModuleId, SyntaxNode)]) -> (Vec<usize>, Vec<bool>) 
         visit(k, &deps, &mut seen, &mut cyclic, &mut order);
     }
     (order, cyclic)
-}
-
-/// Const item `f`'s value, folded from its initialiser (`generic.const.3`), with the others it
-/// names first; `seen` are those being folded, so one naming itself is not followed forever.
-fn fold_const(
-    tree: &ItemTree,
-    consts: &HashMap<FnId, (ModuleId, SyntaxNode)>,
-    done: &mut std::collections::BTreeMap<FnId, Result<i64, String>>,
-    f: FnId,
-    seen: &mut Vec<FnId>,
-) -> Result<i64, String> {
-    if let Some(v) = done.get(&f) {
-        return v.clone();
-    }
-    if seen.contains(&f) {
-        return Err("it is defined by itself".to_string());
-    }
-    let Some((module, node)) = consts.get(&f) else {
-        return Err("it is not an `int` const".to_string());
-    };
-    let Some(init) = node.children().find_map(ast::Expr::cast) else {
-        return Err("it has no value".to_string());
-    };
-    seen.push(f);
-    let v = crate::constfold::fold(&init, &mut |name| match name {
-        crate::constfold::Name::Path(segs) => {
-            let names: Vec<&str> = segs.iter().map(String::as_str).collect();
-            match tree.path(*module, &names) {
-                Ok((Def::Fn(g), n))
-                    if n == segs.len() && (consts.contains_key(&g) || done.contains_key(&g)) =>
-                {
-                    Some(fold_const(tree, consts, done, g, seen))
-                }
-                _ => None,
-            }
-        }
-        crate::constfold::Name::Call(range) => tree.call_length(*module, range),
-    });
-    seen.pop();
-    done.insert(f, v.clone());
-    v
-}
-
-/// The const items whose values const arguments of types other than `int` may name, folded as
-/// they are needed (`generic.const.5`).
-struct ItemConsts<'a> {
-    tree: &'a ItemTree,
-    /// Each such item's module, node and type, by its function's index.
-    consts: &'a HashMap<FnId, (ModuleId, SyntaxNode, Ty)>,
-    done: std::collections::BTreeMap<FnId, Result<crate::ty::ConstValue, String>>,
-    /// Those being folded, so one naming itself is not followed forever.
-    seen: Vec<FnId>,
-    /// The module of the item being folded.
-    module: ModuleId,
-}
-
-impl ItemConsts<'_> {
-    fn fold(&mut self, f: FnId) -> Result<crate::ty::ConstValue, String> {
-        if let Some(v) = self.done.get(&f) {
-            return v.clone();
-        }
-        if self.seen.contains(&f) {
-            return Err("it is defined by itself".to_string());
-        }
-        let Some((module, node, ty)) = self.consts.get(&f).cloned() else {
-            return Err("it holds no value a const parameter may have".to_string());
-        };
-        let Some(init) = node.children().find_map(ast::Expr::cast) else {
-            return Err("it has no value".to_string());
-        };
-        if let Err(why) = crate::constvalue::valued(self.tree, &ty, &mut Vec::new()) {
-            self.done.insert(f, Err(why.clone()));
-            return Err(why);
-        }
-        self.seen.push(f);
-        let outer = std::mem::replace(&mut self.module, module);
-        let at = crate::constvalue::At {
-            tree: self.tree,
-            module,
-        };
-        let mut v = crate::constvalue::value(&init, Some(&ty), at, self);
-        // One whose initialiser is code was run before the program was collected.
-        if v.is_err()
-            && let Some(file) = self.tree.modules[module].file
-            && let Some(ran) = self
-                .tree
-                .const_evals
-                .get(&(file, self.tree.fns[f].name.clone()))
-        {
-            v = ran
-                .clone()
-                .and_then(|ran| crate::constvalue::ran(self.tree, &ty, &ran));
-        }
-        self.module = outer;
-        self.seen.pop();
-        self.done.insert(f, v.clone());
-        v
-    }
-}
-
-impl crate::constvalue::Consts for ItemConsts<'_> {
-    fn int(&mut self, name: crate::constfold::Name<'_>) -> Option<Result<i64, String>> {
-        match name {
-            crate::constfold::Name::Path(segs) => {
-                let names: Vec<&str> = segs.iter().map(String::as_str).collect();
-                match self.tree.path(self.module, &names) {
-                    Ok((Def::Fn(g), n)) if n == segs.len() => {
-                        self.tree.const_values.get(&g).cloned()
-                    }
-                    _ => None,
-                }
-            }
-            crate::constfold::Name::Call(range) => self.tree.call_length(self.module, range),
-        }
-    }
-
-    fn call(&mut self, range: TextRange) -> Option<Result<crate::Evaluated, String>> {
-        self.tree.call_value(self.module, range)
-    }
-
-    fn item(&mut self, f: FnId) -> Option<Result<crate::ty::ConstValue, String>> {
-        (self.consts.contains_key(&f) || self.done.contains_key(&f)).then(|| self.fold(f))
-    }
 }
