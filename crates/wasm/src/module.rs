@@ -24,7 +24,7 @@ use cranelift_module::{
     DataDescription, DataId, FuncId, Init, Linkage, ModuleDeclarations, ModuleReloc,
     ModuleRelocTarget, ModuleResult,
 };
-use moddil_native::backend::{Returns, Target};
+use moddil_cranelift::backend::{Returns, Target};
 use moddil_rt::RtFn;
 use target_lexicon::PointerWidth;
 use wasm_encoder::{
@@ -170,7 +170,7 @@ impl WasmModule {
     /// for).
     pub fn new() -> Result<Self, CompileError> {
         Ok(WasmModule {
-            isa: moddil_native::backend::isa()?,
+            isa: moddil_cranelift::backend::isa()?,
             decls: ModuleDeclarations::default(),
             bodies: HashMap::new(),
             data: HashMap::new(),

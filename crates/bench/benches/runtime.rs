@@ -21,7 +21,7 @@ use std::time::Instant;
 
 use moddil_backend::Options;
 use moddil_bench::{Args, Suite};
-use moddil_native::run_test_runs;
+use moddil_cranelift::run_test_runs;
 
 /// How many runs each is timed over.
 const RUNS: usize = 3;

@@ -2,13 +2,13 @@
 
 ## What it is for
 
-The WebAssembly backend: the Cranelift IR that `moddil-native`'s lowering builds is translated to a
+The WebAssembly backend: the Cranelift IR that `moddil-cranelift`'s lowering builds is translated to a
 core WebAssembly module by this crate's own emitter, packaged with the runtime and its JavaScript
 host, and run in Node or a browser.
 
 ## What it does not do
 
-- It does not lower MIR: `moddil-native` does, into a `WasmModule` of this crate.
+- It does not lower MIR: `moddil-cranelift` does, into a `WasmModule` of this crate.
 - It is not the runtime: `moddil-rt-wasm`, which its build script builds.
 
 ## Where to start reading
@@ -35,7 +35,7 @@ host, and run in Node or a browser.
 ## In more detail
 
 The WASM backend. The native lowering
-([`moddil_native::backend`](../native/src/backend.rs)) builds Cranelift IR into a `WasmModule`,
+([`moddil_cranelift::backend`](../cranelift/src/backend.rs)) builds Cranelift IR into a `WasmModule`,
 which translates each function to core WebAssembly with our own emitter, on `wasm-encoder`
 ([`specs/compiler.md`](../../specs/compiler.md)). The module runs in Node.
 

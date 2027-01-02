@@ -129,7 +129,7 @@ impl Implementation for Native {
 
 /// A file's tests compiled to this machine's code.
 enum Compiled<'db> {
-    Cranelift(Box<moddil_native::Tests<'db>>),
+    Cranelift(Box<moddil_cranelift::Tests<'db>>),
     Llvm(moddil_llvm::Tests<'db>),
 }
 
@@ -166,7 +166,7 @@ fn run_compiled(
         moddil_llvm::Tests::compile(&db, program, &indices, options.threads, opt)
             .map(Compiled::Llvm)
     } else {
-        moddil_native::Tests::compile(&db, program, &indices, options.threads)
+        moddil_cranelift::Tests::compile(&db, program, &indices, options.threads)
             .map(|t| Compiled::Cranelift(Box::new(t)))
     };
     let tests = match compiled {

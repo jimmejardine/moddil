@@ -43,7 +43,7 @@ pub(crate) fn run(
     };
     let result = match runner {
         Runner::Native | Runner::Parallel | Runner::OneThread => {
-            moddil_native::run_main_kept(db, program, main, args, options, &ready_parts)
+            moddil_cranelift::run_main_kept(db, program, main, args, options, &ready_parts)
                 .map_err(Stopped::native)
         }
         Runner::Interp => interpreted(checked, main, args),

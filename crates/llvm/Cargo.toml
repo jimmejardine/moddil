@@ -34,7 +34,7 @@ object.workspace = true
 
 [dev-dependencies]
 # Cranelift's code, which its tests hold LLVM's to.
-moddil-native.workspace = true
+moddil-cranelift.workspace = true
 moddil-rt.workspace = true
 corosensei.workspace = true
 

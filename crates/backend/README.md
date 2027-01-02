@@ -9,7 +9,7 @@ point run there and what it observed (`Loaded`), how a run that did not return i
 
 ## What it does not do
 
-- It generates no code: `moddil-native` (Cranelift), `moddil-llvm` and `moddil-wasm` do. What their
+- It generates no code: `moddil-cranelift` (Cranelift), `moddil-llvm` and `moddil-wasm` do. What their
   lowerings of MIR share is `moddil-lower`.
 - It depends on no backend, so that one builds without another.
 
@@ -30,5 +30,5 @@ point run there and what it observed (`Loaded`), how a run that did not return i
 ## How to check a change
 
 - `python tools/ci.py quick` runs what a change here reaches.
-- A change reaches every compiled runner: `cargo nextest run -p moddil-native -p moddil-llvm -p
+- A change reaches every compiled runner: `cargo nextest run -p moddil-cranelift -p moddil-llvm -p
   moddil-wasm` runs their crates' tests.

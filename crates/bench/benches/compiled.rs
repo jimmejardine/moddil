@@ -97,7 +97,7 @@ const LIMIT: Duration = Duration::from_secs(10);
 /// of them.
 const COMPILES: usize = 5;
 
-struct Jitted<'a>(moddil_native::Tests<'a>);
+struct Jitted<'a>(moddil_cranelift::Tests<'a>);
 
 impl Kernel for Jitted<'_> {
     fn run(&self) -> Result<Vec<Observed>, String> {
@@ -109,7 +109,7 @@ impl Kernel for Jitted<'_> {
 /// Cranelift's JIT: the kernel's test and all it reaches lowered and compiled into one module.
 fn cranelift<'a>(suite: &'a Suite, b: &Benchmark) -> Result<Box<dyn Kernel + 'a>, String> {
     let threads = moddil_backend::Options::default().threads;
-    match moddil_native::Tests::compile(&suite.db, suite.program, &[b.test], threads) {
+    match moddil_cranelift::Tests::compile(&suite.db, suite.program, &[b.test], threads) {
         Ok(tests) => Ok(Box::new(Jitted(tests))),
         Err(why) => Err(format!("{why:?}")),
     }

@@ -409,7 +409,7 @@ pub fn symbols() -> Vec<(&'static str, *const u8)> {
 }
 
 /// ThreadSanitizer's entry points that compiled code calls when the process is built for the
-/// sanitizer (`--cfg moddil_tsan`, `ci.py tsan`): `moddil-native` tells it of each read and
+/// sanitizer (`--cfg moddil_tsan`, `ci.py tsan`): `moddil-cranelift` tells it of each read and
 /// write of memory outside the function's own stack slots, and makes each atomic instruction
 /// through it. The sanitizer's runtime, linked into the process, defines them.
 #[cfg(moddil_tsan)]

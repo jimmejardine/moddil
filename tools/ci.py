@@ -224,7 +224,7 @@ def step_test():
 
 
 # The packages whose tests run compiled code, for `verify`.
-VERIFIED = ["moddil-conformance", "moddil-native", "moddil-wasm"]
+VERIFIED = ["moddil-conformance", "moddil-cranelift", "moddil-wasm"]
 
 
 def step_verify():
@@ -238,7 +238,7 @@ def step_verify():
 # The crates every program goes through: a change to the sources of one reaches every
 # conformance area, unless `REACH` says which.
 COMPILER = {"moddil-syntax", "moddil-sema", "moddil-mir", "moddil-layout", "moddil-lower",
-            "moddil-interp", "moddil-check", "moddil-backend", "moddil-native", "moddil-wasm",
+            "moddil-interp", "moddil-check", "moddil-backend", "moddil-cranelift", "moddil-wasm",
             "moddil-llvm", "moddil-num", "moddil-rt"}
 EVERY_AREA = "*"
 # What a change to a source file reaches, for `quick`: the conformance areas `tools/reach.json`
@@ -599,7 +599,7 @@ def step_tsan():
     # The runtime tells it of the switches between tasks' stacks (`moddil_tsan`); it keeps no
     # calls' stack across them, so it is built without its function entries and exits, and a
     # report gives each access's function alone. The JIT's code tells it of its accesses too
-    # (`moddil_tsan`: crates/native/src/tsan.rs), but has no symbols: a report gives its
+    # (`moddil_tsan`: crates/cranelift/src/tsan.rs), but has no symbols: a report gives its
     # functions' addresses.
     target = Path(os.environ.get("CARGO_TARGET_DIR", str(ROOT / "target"))) / "tsan"
     env = {"CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS":

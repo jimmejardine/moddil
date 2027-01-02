@@ -99,7 +99,7 @@ impl<'db> Compiled<'db> {
         })
     }
 
-    /// Runs entry point `k`, as `moddil-native` runs one of Cranelift's: the values it
+    /// Runs entry point `k`, as `moddil-cranelift` runs one of Cranelift's: the values it
     /// observed, its result as Moddil source or how it ended, and the process's exit code
     /// if its result is an `ExitCode`. For a run of `main`, `os` holds the program's
     /// arguments.
@@ -278,7 +278,7 @@ mod tests {
         let file = moddil_mir::checked(&db, text);
         let items = moddil_sema::item_tree(&db, file);
         let main = items.main_fn().expect("a main");
-        moddil_native::run_main(&db, file, main, Vec::new(), Options::default())
+        moddil_cranelift::run_main(&db, file, main, Vec::new(), Options::default())
             .map(|(shown, _)| shown)
     }
 

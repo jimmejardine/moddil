@@ -135,7 +135,7 @@ pub fn compile<'db>(
     program: Program,
     entries: &[Item],
 ) -> Result<Compiled<'db>, CompileError> {
-    finish(moddil_native::backend::lower(
+    finish(moddil_cranelift::backend::lower(
         db,
         program,
         entries,
@@ -154,7 +154,7 @@ pub fn compile_main(
     program: Program,
     main: FnId,
 ) -> Result<Compiled<'_>, CompileError> {
-    finish(moddil_native::backend::lower_main(
+    finish(moddil_cranelift::backend::lower_main(
         db,
         program,
         main,
@@ -163,7 +163,7 @@ pub fn compile_main(
 }
 
 fn finish(
-    lowered: moddil_native::backend::Lowered<'_, WasmModule>,
+    lowered: moddil_cranelift::backend::Lowered<'_, WasmModule>,
 ) -> Result<Compiled<'_>, CompileError> {
     // Room for any entry's result and any error, after its id.
     let mut layouts = Layouts::new(lowered.items, moddil_layout::WASM32_WORD);

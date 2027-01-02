@@ -7,9 +7,9 @@ LLVM through this crate's own bindings to its C API. LLVM is loaded when a build
 
 ## What it does not do
 
-- It is not needed to run or test a program: Cranelift (`moddil-native`) does that, and a machine
+- It is not needed to run or test a program: Cranelift (`moddil-cranelift`) does that, and a machine
   without LLVM still builds the workspace.
-- It does not load or run the code it makes: `moddil-native`'s `Image` does.
+- It does not load or run the code it makes: `moddil-cranelift`'s `Image` does.
 
 ## Where to start reading
 
@@ -73,7 +73,7 @@ conformance suite and the benchmarks run its code beside Cranelift's.
   entry points into one object, which `moddil_backend::Image` loads (its sections copied into
   memory that can run, its COFF or ELF relocations applied, what it names outside itself
   found among the runtime's functions and the C libraries loaded), its frames registered, and run as
-  `moddil-native` runs Cranelift's code (`moddil_backend::Loaded`): the same observed values,
+  `moddil-cranelift` runs Cranelift's code (`moddil_backend::Loaded`): the same observed values,
   results and traps. The conformance suite's `llvm` runner and the benchmarks' `llvm` column
   are this.
 - **Built ahead of time** (`build_object`): two objects, the program's, which exports what
@@ -81,7 +81,7 @@ conformance suite and the benchmarks run its code beside Cranelift's.
   `moddil_exit_code` and the tables a trap is reported from), and the table its code is
   unwound by, which its entry registers (`moddil_rt_register_frames`).
 - **Built ahead of time, a mod an object** ([`src/parts.rs`](src/parts.rs), `build_parts`):
-  the units `moddil-native`'s debug build has (`moddil_backend::parts`). The program is
+  the units `moddil-cranelift`'s debug build has (`moddil_backend::parts`). The program is
   lowered once as one module for the list of what it compiles to; then a module is made
   for each unit, of its functions in the order of their names. A function of another unit
   is a declaration, and a small one's body is there too, `available_externally`, for LLVM

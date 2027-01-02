@@ -169,7 +169,7 @@ it says)
   to `#[no_alloc]` ([`freestanding.md`](freestanding.md)). It waits for those profiles, of which
   none is built.
 
-**P39. Live update, the first step** (`crates/native`, `crates/moddil`; XL, in stages;
+**P39. Live update, the first step** (`crates/cranelift`, `crates/moddil`; XL, in stages;
 [`build-times.md`](build-times.md)). An indirection table in native debug builds, then
 `moddil run --watch`, then swaps of changed bodies at suspension points. The later steps of
 `build-times.md`'s staging become items of their own.
@@ -284,7 +284,7 @@ HFT hot path's latency is measured this way, not checked by the compiler
 [`compiler.md`: Staged bootstrap](compiler.md#staged-bootstrap)). What would justify it, and
 whether Moddil-core (the stage 0 subset) is the right size to write a compiler in.
 
-**P67. The rc cycle detector** (`crates/native`, `crates/interp`, `crates/rt`, the prelude; L;
+**P67. The rc cycle detector** (`crates/cranelift`, `crates/interp`, `crates/rt`, the prelude; L;
 [`memory.md`](memory.md)). Debug builds and `runtime-sim` report leaked `Rc` cycles with their
 allocation sites. The compiler gives each type a trace of the `Rc`s it holds; the runtime keeps
 the live allocations, and at a run's end, or when asked, finds those reachable only from each
@@ -346,7 +346,7 @@ YARPGen's style:
 - No input, valid or not, makes the compiler panic.
 - Failures are shrunk to a small program, which joins the conformance suite.
 
-**P112. A release build's lines in debuggers** (`crates/native`; M each, the PDB L). gdb on
+**P112. A release build's lines in debuggers** (`crates/cranelift`; M each, the PDB L). gdb on
 Linux shows the statement that failed. Left, none of which runs on the machines the work was
 done on:
 - Windows has no line table until there is a PDB.
@@ -354,7 +354,7 @@ done on:
   the gdb test where gdb is not installed.
 - What a call costs has not been measured on AArch64 Linux.
 
-**P120. Building for another target** (`crates/moddil`, `crates/ffi`, `crates/native`,
+**P120. Building for another target** (`crates/moddil`, `crates/ffi`, `crates/cranelift`,
 `crates/project`; XL; [`targets.md`](targets.md)). `moddil build --target` refuses a target
 that is not the host's. A cross build needs:
 - the runtime library for the target (`moddil-rt-main` built for it, found by its triple);
@@ -574,7 +574,7 @@ to do all its signature permits, and a body is held to that.
     (`Solver::known`, `assoc`), which is wrong if an answer hangs on more than the type and the
     bounds in scope: only the tests say none does.
 
-**P150. A body of a thousand locals compiles slowly** (`crates/mir`, `crates/native`; M). One
+**P150. A body of a thousand locals compiles slowly** (`crates/mir`, `crates/cranelift`; M). One
 function of 1,000 `let`s is checked in about 2 s (a debug compiler), then made native code in
 12 to 16 s more.
 - Native code: all of that time is Cranelift's on one function of 12,000 blocks, two thirds of
@@ -619,7 +619,7 @@ unchanged, and 0.45 s after a change to its own mod. Left:
 - `--timings`: the time of each mod and each query
   ([`build-times.md`: Budgets](build-times.md#budgets)).
 
-**P152. The cache of built code** (`crates/mir`, `crates/native`, `crates/llvm`, `crates/wasm`,
+**P152. The cache of built code** (`crates/mir`, `crates/cranelift`, `crates/llvm`, `crates/wasm`,
 `crates/interp`, `crates/moddil`; each L; layer 2 of
 [`build-times.md`: Cached builds](build-times.md#cached-builds)). A run's, a test's and a debug
 build's native code is kept as an object a mod, so a changed program compiles only the changed
@@ -700,7 +700,7 @@ again. Left, in the order of what each gives:
   need more there.
 
 **P155. A program too large for the compiler** (`crates/sema` `check`, `crates/mir` `build`,
-`ownership.rs`, `crates/native`; each S or M)
+`ownership.rs`, `crates/cranelift`; each S or M)
 - Time that grows faster than the nesting, measured with `moddil check` on a debug build: 80
   `for` loops each in the last take 14 s and 200 more than 90 s; a chain of 80 iterator
   adaptors of three kinds more than 60 s; an `Option` or a pattern 200 deep more than a minute.
@@ -761,7 +761,7 @@ sees the new compiler it is meant to end for.
   again and the process ends within its next look; a second start makes no second copy; no
   copy is left after `stop`.
 
-**P160. Memory that runs out in native code is a trap** (`crates/rt`, `crates/native`,
+**P160. Memory that runs out in native code is a trap** (`crates/rt`, `crates/cranelift`,
 `crates/moddil`; M; `alloc.try.1`). `Vec::<u8>::with_capacity(1 << 60)` ends a native run with
 Rust's `memory allocation of … bytes failed`, which `moddil test` reports as a crash of the
 backend; WASM ends with `unreachable`. The system allocator's failure becomes a trap of its own
@@ -798,7 +798,7 @@ L, the others M; `alloc.view.1`)
   - a message names a field by its number (`p.0` for `p.a`).
 
 **P165. Types that hold too much, and the files they fill** (`crates/sema`, `crates/mir`,
-`crates/wasm`, `crates/native`, `crates/llvm`; each M or L). Found by the codebase review of
+`crates/wasm`, `crates/cranelift`, `crates/llvm`; each M or L). Found by the codebase review of
 January 2027. A type whose methods all read and write one large set of fields has no part that can
 be read or tested alone. Each is divided into components with private state and a narrow interface,
 not into files of the same `impl`.
@@ -833,9 +833,6 @@ generator.
 document that names a crate; L as one change, by a script; the choice of each name is the
 user's). Found by the codebase review of January 2027. A crate is renamed in one commit: its
 directory, its package, every `use`, `ci.py`'s `REACH` and the documents.
-- `moddil-native` is the Cranelift backend and its JIT, and LLVM's code is native too: it
-  becomes `moddil-cranelift`. The conformance suite's runner keeps its name, `native`, which says
-  how the code runs.
 - `moddil` is the language, the CLI's crate (`crates/moddil`) and the umbrella mod
   (`mods/moddil`): the crate becomes `moddil-cli`, its binary still `moddil`.
 - `moddil-sema` (46,000 lines) and `moddil-mir` (34,000) are each several crates under one
@@ -929,8 +926,8 @@ are P183 to P186. Those marked "to confirm" were read, not run.
   (quadratic); and `settle_keeping`'s list of impls to ask grows with no bound on its rounds.
 
 **P189. What a line-by-line reading of a function body's native lowering found** (`crates/lower`
-`call.rs`, `buf.rs`, `num.rs`, `crates/native` `lower/body/mod.rs`; each S or M). Read line by line,
-January 2027.
+`call.rs`, `buf.rs`, `num.rs`, `crates/cranelift` `lower/body/mod.rs`; each S or M). Read line by
+line, January 2027.
 - To confirm with a test that counts allocations: the memory of a `Box<dyn FnOnce>` given up
   to its call is freed only where the call returns (`call.rs`, `free_after`). Where the
   closure fails, or its task is cancelled inside it, the code goes to the error edge or the
@@ -940,7 +937,7 @@ January 2027.
 - A vtable's offset in an unsized `Buf` is `3 * w`, a bare number (`buf.rs`, `call.rs`,
   `rvalue.rs`): it is named in `moddil-layout`, as a wide pointer's words are.
 
-**P190. What a mod exports to C, as a line-by-line reading found it** (`crates/native`
+**P190. What a mod exports to C, as a line-by-line reading found it** (`crates/cranelift`
 `lower/header.rs`, `lower/c_abi.rs`, `crates/sema` `collect/sigs.rs`; each S). Read line by line,
 January 2027, not run: each gets a test in `conformance/2027/ffi` or the CLI's `tests/ffi.rs` that
 compiles the header with a C compiler.
@@ -963,7 +960,7 @@ compiles the header with a C compiler.
   beside it. And the wrapper's room for an error, a fixed 64 bytes behind a test that is
   never true (an export cannot fail), is removed.
 
-**P191. What a line-by-line reading of the rest of the native lowering found** (`crates/native`
+**P191. What a line-by-line reading of the rest of the native lowering found** (`crates/cranelift`
 `lower/`: `units.rs`, `kept.rs`, `compile.rs`, `mod.rs`, `body/ffi.rs`;
 each S). Read line by line, January 2027.
 - Doc comments on the wrong function or of an earlier crate: `moddil_exit_code`'s sits on

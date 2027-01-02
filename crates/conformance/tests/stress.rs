@@ -11,7 +11,7 @@
 //!
 //! `MODDIL_STRESS_TREES` and `MODDIL_STRESS_SEEDS` set how many trees and seeds (natively, a
 //! tenth as many seeds). A tree's interpreted runs go on a thread a core; its native runs share
-//! one compile (`moddil_native::run_test_runs`), one after another, as the runtime's state is
+//! one compile (`moddil_cranelift::run_test_runs`), one after another, as the runtime's state is
 //! the process's.
 //!
 //! Built for ThreadSanitizer (`ci.py tsan`), a last test holds the sanitizer to seeing compiled
@@ -272,7 +272,7 @@ fn native(
     runs: &[moddil_backend::Options],
     want: i64,
 ) -> Vec<(usize, String)> {
-    moddil_native::run_test_runs(db, program, index, runs)
+    moddil_cranelift::run_test_runs(db, program, index, runs)
         .into_iter()
         .enumerate()
         .filter_map(|(k, (observed, r))| {
@@ -411,7 +411,7 @@ fn gives_way(text: &str) {
         ..Default::default()
     };
     let start = std::time::Instant::now();
-    let runs = moddil_native::run_test_runs(&db, program, TestId::new(0), &[options; 5]);
+    let runs = moddil_cranelift::run_test_runs(&db, program, TestId::new(0), &[options; 5]);
     let took = start.elapsed();
     for (k, (observed, r)) in runs.into_iter().enumerate() {
         assert!(r.is_ok(), "run {k}: {r:?}");
@@ -443,7 +443,7 @@ fn a_trap_stops_a_spinning_task_in_parallel() {
         ..Default::default()
     };
     let start = std::time::Instant::now();
-    for (k, (_, r)) in moddil_native::run_test_runs(&db, program, TestId::new(0), &[options; 3])
+    for (k, (_, r)) in moddil_cranelift::run_test_runs(&db, program, TestId::new(0), &[options; 3])
         .into_iter()
         .enumerate()
     {
@@ -535,7 +535,7 @@ test "naps at once" {
         workers: Some(2),
         ..Default::default()
     };
-    let runs = moddil_native::run_test_runs(&db, program, TestId::new(0), &[options]);
+    let runs = moddil_cranelift::run_test_runs(&db, program, TestId::new(0), &[options]);
     let (observed, r) = &runs[0];
     assert!(r.is_ok(), "{r:?}");
     let values: Vec<&str> = observed.iter().map(|(_, _, v)| v.as_str()).collect();
@@ -583,6 +583,6 @@ fn a_race_in_compiled_code_is_reported_in_parallel() {
         workers: Some(2),
         ..Default::default()
     };
-    let runs = moddil_native::run_test_runs(&db, program, 0, &[options]);
+    let runs = moddil_cranelift::run_test_runs(&db, program, 0, &[options]);
     assert!(runs[0].1.is_ok(), "{:?}", runs[0].1);
 }

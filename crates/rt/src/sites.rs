@@ -1,4 +1,4 @@
-//! A program's site tables, as `moddil_native` writes them for a program run without the
+//! A program's site tables, as `moddil_cranelift` writes them for a program run without the
 //! compiler (`moddil build`, and WASM modules): the text of a trap from them.
 //!
 //! Eight words a site: its kind (0 a check, 1 a call); of a call, whether it is tracked, and of a

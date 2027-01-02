@@ -624,7 +624,7 @@ fn a_first_frame_larger_than_the_stack_is_a_stack_overflow() {
 fn only_a_function_said_to_return_a_status_returns_the_overflow_s() {
     use cranelift_codegen::cursor::{Cursor, FuncCursor};
     use cranelift_codegen::ir::{self, InstBuilder, types};
-    use moddil_native::backend::Returns;
+    use moddil_cranelift::backend::Returns;
     use wasm_encoder::ValType;
 
     use crate::clif::{Callee, Env, Op};

@@ -1,5 +1,5 @@
 //! A release build's code, an object for each mod that has some of it: what
-//! `moddil_native`'s `lower/units.rs` does for a debug build, with LLVM's modules.
+//! `moddil_cranelift`'s `lower/units.rs` does for a debug build, with LLVM's modules.
 //!
 //! - The program is lowered once as it is for one object, and nothing of that is compiled:
 //!   it gives the list of the functions the program compiles to, each with the name its

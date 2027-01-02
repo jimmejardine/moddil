@@ -3,3 +3,6 @@
 
 # Rust build output
 /target
+
+# Python's compiled files
+__pycache__/

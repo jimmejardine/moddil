@@ -184,7 +184,7 @@ fn objects(checked: &Checked, main: FnId, how: &How<'_>) -> Result<Vec<Vec<u8>>,
         let built = if llvm {
             moddil_llvm::build_parts(db, program, main, build, &made_as)
         } else {
-            moddil_native::build_parts(db, program, main, build, &made_as)
+            moddil_cranelift::build_parts(db, program, main, build, &made_as)
         };
         if let Some(built) = native_object(&checked.name, &checked.files, built)? {
             if crate::program::TIMINGS.get() == Some(&true) {
@@ -239,7 +239,7 @@ fn generated(
             }
         }
     }
-    let built = moddil_native::build_object(db, program, main, build);
+    let built = moddil_cranelift::build_object(db, program, main, build);
     Ok(vec![native_object(name, &checked.files, built)?])
 }
 
@@ -337,7 +337,7 @@ pub(crate) fn wheel(
     let object = native_object(
         &name,
         &checked.files,
-        moddil_native::build_library(db, with_shims, &exports, *target),
+        moddil_cranelift::build_library(db, with_shims, &exports, *target),
     )?;
     let dir = dir.map_or_else(|| PathBuf::from("."), Path::to_path_buf);
     let build = dir.join("build");
@@ -429,7 +429,7 @@ pub(crate) fn library(
     let object = native_object(
         &name,
         &checked.files,
-        moddil_native::build_library(db, program, &exports, *target),
+        moddil_cranelift::build_library(db, program, &exports, *target),
     )?;
     let dir = dir.map_or_else(|| PathBuf::from("."), Path::to_path_buf);
     std::fs::create_dir_all(&dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
@@ -439,7 +439,7 @@ pub(crate) fn library(
         .map(|&f| items.fns[f].name.clone())
         .chain(["moddil_trapped".to_string()])
         .collect();
-    let header = moddil_native::header(db, program, &exports, &name);
+    let header = moddil_cranelift::header(db, program, &exports, &name);
     let h = dir.join(format!("{name}.h"));
     std::fs::write(&h, header).map_err(|e| format!("writing {}: {e}", h.display()))?;
     if static_lib {

@@ -20,7 +20,7 @@ moddil-syntax.workspace = true
 moddil-interp.workspace = true
 moddil-llvm.workspace = true
 moddil-mir.workspace = true
-moddil-native.workspace = true
+moddil-cranelift.workspace = true
 
 # The parallel runtime's benchmarks (P41), run by `ci.py bench`.
 [[bench]]

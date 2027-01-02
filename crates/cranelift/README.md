@@ -1,4 +1,4 @@
-# moddil-native
+# moddil-cranelift
 
 ## What it is for
 
@@ -32,7 +32,7 @@ or written as an object for `moddil build`.
 
 ## How to check a change
 
-- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil-native`
+- `python tools/ci.py quick` runs what a change here reaches; `cargo nextest run -p moddil-cranelift`
   runs this crate's own tests.
 - What LLVM's lowering would repeat goes in `crates/lower`.
 

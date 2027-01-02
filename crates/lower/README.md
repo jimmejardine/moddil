@@ -8,7 +8,7 @@ that differs is a backend's.
 
 ## What it does not do
 
-- It emits nothing of its own and depends on no code generator: `moddil-native` and `moddil-llvm`
+- It emits nothing of its own and depends on no code generator: `moddil-cranelift` and `moddil-llvm`
   give it their instructions.
 - It does not declare functions in a module, make vtables or calls into C, or lay a frame out: those are each
   backend's, and it asks for them (`Emit`).

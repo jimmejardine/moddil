@@ -8,7 +8,7 @@ runners: drops elaborated, instances made, checks a condition proves removed.
 
 ## What it does not do
 
-- It does not emit code: `moddil-native`, `moddil-llvm`, `moddil-wasm` and `moddil-gpu` lower what
+- It does not emit code: `moddil-cranelift`, `moddil-llvm`, `moddil-wasm` and `moddil-gpu` lower what
   it gives, and `moddil-interp` runs it.
 - It does not infer types: it reads `moddil-sema`'s.
 - It is not SSA: a local is assigned any number of times.

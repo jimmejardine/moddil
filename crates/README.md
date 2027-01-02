@@ -43,7 +43,7 @@ python tools/ci.py --wsl       # the same steps in WSL (Linux); --all runs both
 | [`lower/`](lower/README.md) | `moddil-lower` | MIR's lowering, written once over what a backend emits: what the Cranelift and LLVM backends share |
 | [`bench/`](bench/README.md) | `moddil-bench` | The benchmarks of compiled code and of the runtime it runs on, a column a backend |
 | [`backend/`](backend/README.md) | `moddil-backend` | What the backends share: how compiled code is run, loaded and reported, whichever code generator made it |
-| [`native/`](native/README.md) | `moddil-native` | The native backend: MIR to Cranelift, run by its JIT or written as objects |
+| [`cranelift/`](cranelift/README.md) | `moddil-cranelift` | The native backend: MIR to Cranelift, run by its JIT or written as objects |
 | [`llvm/`](llvm/README.md) | `moddil-llvm` | The LLVM backend, for release builds: MIR to LLVM IR, through bindings of our own to its C API |
 | [`wasm/`](wasm/README.md) | `moddil-wasm` | The WASM backend: the native lowering's Cranelift IR translated to core WebAssembly modules, run in Node and in browsers |
 | [`num/`](num/README.md) | `moddil-num` | Numbers on their bits: conversions, float functions, and how a number is written; what the compiler, the interpreter and the runtime share |
@@ -103,11 +103,11 @@ moddil-lower         cast, gpu, layout, mir, num, rt, sema, syntax
 moddil-backend       cast, env, ffi, layout, lower, mir, os, project, rt, sema, show, syntax
 moddil-lsp           cast, check, fmt, project, sema, sources, syntax
 moddil-bench         backend, check, project, sema, syntax
+moddil-cranelift     backend, cast, check, env, ffi, layout, lower, mir, rt, sema, syntax
 moddil-llvm          backend, cast, check, env, layout, lower, mir, rt, sema, syntax
-moddil-native        backend, cast, check, env, ffi, layout, lower, mir, rt, sema, syntax
-moddil-wasm          backend, cast, check, env, layout, mir, native, os, rt, sema, syntax
-moddil               backend, cast, check, env, ffi, fmt, gpu, interp, llvm, lsp, mir, native, os, project, py, sema, syntax, wasm
-moddil-conformance   backend, cast, check, ffi, interp, llvm, mir, native, project, sema, syntax, wasm
+moddil-wasm          backend, cast, check, cranelift, env, layout, mir, os, rt, sema, syntax
+moddil               backend, cast, check, cranelift, env, ffi, fmt, gpu, interp, llvm, lsp, mir, os, project, py, sema, syntax, wasm
+moddil-conformance   backend, cast, check, cranelift, ffi, interp, llvm, mir, project, sema, syntax, wasm
 ```
 <!-- crate-graph:end -->
 

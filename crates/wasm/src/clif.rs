@@ -28,7 +28,7 @@ use cranelift_codegen::ir::{
     InstructionData, Opcode, Type, Value, ValueDef, types,
 };
 use cranelift_module::{DataId, FuncId};
-use moddil_native::backend::Returns;
+use moddil_cranelift::backend::Returns;
 use moddil_rt::unwind::{ABORT, UNWIND};
 use wasm_encoder::{BlockType, Catch, Instruction as I, MemArg, ValType};
 

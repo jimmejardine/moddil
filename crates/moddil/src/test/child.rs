@@ -54,7 +54,8 @@ pub(crate) fn serve(
                 .collect();
             let items = moddil_sema::item_tree(db, program);
             let began = Instant::now();
-            let compiled = moddil_native::Tests::compile_kept(db, program, &share, options.threads);
+            let compiled =
+                moddil_cranelift::Tests::compile_kept(db, program, &share, options.threads);
             // For `--timings`: where the code came from.
             if let Ok(tests) = &compiled {
                 let from = if tests.kept() { "kept" } else { "made" };

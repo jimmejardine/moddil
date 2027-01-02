@@ -75,7 +75,7 @@ What they record is kept per run, shared by its threads, until the host `take`s 
 The runtime that native Moddil code calls into.
 Slice C0 has the functions JIT code calls when a check fails (`trap`) and when a test observes a
 value (`observe`), and the float remainder Cranelift has no instruction for. Each is a plain Rust
-function whose address `moddil-native` gives the JIT; what they record is kept per thread, and
+function whose address `moddil-cranelift` gives the JIT; what they record is kept per thread, and
 the host takes it once a run ends.
 
 - **Tasks** ([`src/run.rs`](src/run.rs), [`src/sched.rs`](src/sched.rs)): the tasks with a turn
@@ -208,6 +208,6 @@ the host takes it once a run ends.
   the compiler, shared by `moddil-rt-main` and `moddil-rt-wasm`.
 - **The table of what compiled code calls** ([`src/symbols.rs`](src/symbols.rs)): `RtFn` names
   each function once, with its symbol (`moddil_rt_*`), its signature, checked against the
-  function's own, and its address. `moddil-native` imports and calls the functions by it, the
+  function's own, and its address. `moddil-cranelift` imports and calls the functions by it, the
   JIT binds `symbols()`, and `moddil-wasm` says by it which ones the host gives and which need
   JSPI. A function added here is added to the table; a test holds the table to the exports.

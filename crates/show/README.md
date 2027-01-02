@@ -8,7 +8,7 @@ result are written from them.
 
 ## What it does not do
 
-- It does not make the description: `moddil-native` does, from its layouts
+- It does not make the description: `moddil-cranelift` does, from its layouts
   (`crates/backend/src/show.rs`).
 - It does not run `Display`: it writes the structure, as the interpreter's own printing does.
 

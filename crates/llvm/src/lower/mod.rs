@@ -56,7 +56,7 @@ pub(crate) enum Link {
 }
 
 /// Which part of a program's code a module is, where a release build's code is an object
-/// for each mod that has some of it (`crate::parts`, as `moddil_native`'s `lower/units.rs`
+/// for each mod that has some of it (`crate::parts`, as `moddil_cranelift`'s `lower/units.rs`
 /// has a debug build's): every function the program compiles to, with the name its symbol
 /// has in every part and the unit it is of, and the unit this module is.
 pub(crate) struct Part {

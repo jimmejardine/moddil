@@ -1,5 +1,5 @@
 [package]
-name = "moddil-native"
+name = "moddil-cranelift"
 description = "The native backend: MIR to Cranelift, run in process by its JIT"
 readme = "README.md"
 version.workspace = true
