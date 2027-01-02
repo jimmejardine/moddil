@@ -11,7 +11,9 @@ impl Alloc for Pool {
     }
 
     fn free(&self, p: *mut u8, size: int, align: int) {
-        System.free(p, size, align)
+        unsafe("`alloc` took it from `System`, and its buffer gives it back once") {
+            System.free(p, size, align)
+        }
     }
 }
 

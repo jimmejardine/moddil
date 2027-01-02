@@ -759,35 +759,7 @@ impl Checker<'_> {
                  what it does",
             );
         }
-        // And one marked `#[unsafe]` (`attr.unsafe.1`): it relies on what its caller gives it.
-        if self.items.fns[func].unsafe_call && !self.body.in_unsafe.contains(&e) {
-            let name = &self.items.fns[func].name;
-            self.report(
-                Code::E0218,
-                range,
-                format!(
-                    "`{name}` is called only in an `unsafe(\"why\") {{ … }}` block: nothing checks \
-                     that what it is given is what it needs"
-                ),
-            );
-        }
-        // What says whose a block of memory is, is trusted by every free (`alloc.claim.1`).
-        let sig = &self.items.fns[func];
-        if sig.src == crate::Src::Prelude
-            && matches!(sig.container, Container::Free)
-            && matches!(sig.name.as_str(), "claim_memory" | "release_memory")
-            && !self.body.in_unsafe.contains(&e)
-        {
-            let name = sig.name.clone();
-            self.report(
-                Code::E0218,
-                range,
-                format!(
-                    "`{name}` is called only in an `unsafe(\"why\") {{ … }}` block: nothing \
-                     checks that the memory is the allocator's"
-                ),
-            );
-        }
+        self.unsafe_call(e, func);
         let (params, ret) = self.instantiate_sig(func, target.args(), range);
         // `Box::new(3)` where a `Box<Pos>` is expected is given a `Pos` (`refine.lit.1`).
         if let Some(x) = self.hints.built.take(e)
@@ -1049,6 +1021,7 @@ impl Checker<'_> {
         {
             self.spawns.push((e, receiver, f));
         }
+        self.unsafe_call(e, pick.func);
         self.needs_of_call(e, pick.func, target.args(), range);
         let targs = target.args().to_vec();
         self.out.calls.insert(e, target);
@@ -1061,6 +1034,21 @@ impl Checker<'_> {
 }
 
 impl Checker<'_> {
+    /// E0218 for a call `e` of `func` outside an `unsafe` block, if it is marked `#[unsafe]`
+    /// (`attr.unsafe.1`), it or the trait's method it implements: it relies on what its caller
+    /// gives it. However it is called: by a path, as a method, through a bound or a `dyn` value.
+    fn unsafe_call(&mut self, e: ExprId, func: FnId) {
+        if self.body.in_unsafe.contains(&e) || !self.items.unsafe_to_call(func) {
+            return;
+        }
+        let name = &self.items.fns[func].name;
+        let message = format!(
+            "`{name}` is called only in an `unsafe(\"why\") {{ … }}` block: nothing checks \
+             that what it is given is what it needs"
+        );
+        self.report(Code::E0218, self.range(e), message);
+    }
+
     /// For a receiver of type `r` (or a borrow of one) that implements `Deref`: that type, and
     /// what it dereferences to.
     pub(super) fn deref_target(&mut self, r: &Ty) -> Option<(Ty, Ty)> {

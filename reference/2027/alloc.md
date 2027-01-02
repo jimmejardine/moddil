@@ -33,6 +33,14 @@ to `align`, or fails with `OutOfMemory`; `free(&self, p, size, align)` takes bac
 gave, with the same size and alignment. An allocator gives memory the program writes to, so it
 is implemented only in a mod with the `unsafe` capability (E0219, [Unsafe code](unsafe.md)).
 
+**alloc.trait.2** Nothing checks that what `free` and `resize_in_place` are given is an allocation
+of that allocator's, still live, of that size and alignment, and that nothing uses after it: given
+another address, or one freed already, they corrupt the heap. So a call of either is written only in
+an `unsafe` block (E0218, **attr.unsafe.1**), however it is made: on an allocator whose type is
+known, through a bound (`A: Alloc`) or a `dyn Alloc`, by a path (`Alloc::free(&a, …)`), or by a
+function made of one (`Alloc::free` given as a value). `alloc` is called anywhere: an allocation
+nothing gives back leaks, which is safe. Implementing them asks for no block of its own.
+
 **alloc.resize.1** `resize_in_place(&self, p, old, new, align)` makes an allocation of `old`
 bytes `new` bytes where it is, keeping its first bytes, and says whether it did; `Alloc`'s own
 says no. A buffer grown or shrunk (**alloc.keep.1**) asks its allocator to do that first, and only

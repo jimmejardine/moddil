@@ -193,6 +193,22 @@ impl LangTrait {
 }
 
 impl ItemTree {
+    /// Whether `func` is called only in an `unsafe` block (`attr.unsafe.1`): it is marked
+    /// `#[unsafe]`, or implements a trait's method that is (`Alloc::free`, `alloc.trait.2`).
+    pub(crate) fn unsafe_to_call(&self, func: FnId) -> bool {
+        let sig = &self.fns[func];
+        let of_trait = || {
+            let Container::Impl(k) = sig.container else {
+                return None;
+            };
+            let t = self.impls[k].trait_ref.as_ref()?.trait_;
+            let methods = &self.traits[t].methods;
+            let method = methods.iter().find(|&&m| self.fns[m].name == sig.name)?;
+            Some(self.fns[*method].unsafe_call)
+        };
+        sig.unsafe_call || of_trait().unwrap_or(false)
+    }
+
     /// Why code of `module` may not implement the trait `t`, if that is unsafe code and its mod
     /// has no `unsafe` capability: a handler's promise to keep nothing past a call is not checked
     /// (`alloc.handler.2`), and an allocator gives memory compiled code writes to

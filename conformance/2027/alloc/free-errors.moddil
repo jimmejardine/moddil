@@ -1,0 +1,62 @@
+// covers: alloc.trait.2, attr.unsafe.1, alloc.claim.1
+//
+// Giving memory back, or resizing it, trusts the address it is given: only in an `unsafe` block,
+// however it is called.
+
+fn twice() {
+    let p = System.alloc(8, 8) ?! "the host gives 8 bytes";
+    System.free(p, 8, 8);  //~ E0218
+    System.free(p, 8, 8);  //~ E0218
+}
+
+fn through_a_bound<A: Alloc>(a: &A, p: *mut u8) {
+    a.free(p, 8, 8);  //~ E0218
+}
+
+fn through_dyn(a: &dyn Alloc, p: *mut u8) -> bool {
+    a.free(p, 8, 8);                //~ E0218
+    a.resize_in_place(p, 8, 64, 8)  //~ E0218
+}
+
+fn through_a_box(a: Box<dyn Alloc>, p: *mut u8) {
+    a.free(p, 8, 8);  //~ E0218
+}
+
+fn by_a_path(p: *mut u8) {
+    Alloc::free(&System, p, 8, 8);   //~ E0218
+    System::free(&System, p, 8, 8);  //~ E0218
+}
+
+fn as_a_value(p: *mut u8) {
+    let f = Alloc::free;  //~ E0218
+    f(&System, p, 8, 8);
+}
+
+fn in_a_closure(p: *mut u8) {
+    let f = || System.free(p, 8, 8);  //~ E0218
+    f();
+}
+
+trait Twice: Alloc {
+    fn twice(&self, p: *mut u8) {
+        self.free(p, 8, 8);  //~ E0218
+    }
+}
+
+fn claimed(p: *mut u8) {
+    release_memory(p);            //~ E0218
+    claim_memory(&System, p, 8);  //~ E0218
+}
+
+/// A method of the program's own by the name is its own.
+struct Pool;
+
+impl Pool {
+    fn free(&self, p: int) -> int {
+        p
+    }
+}
+
+fn of_its_own() -> int {
+    Pool.free(3)
+}

@@ -108,8 +108,11 @@ impl RawHasher {
         assert(ok == 1);
     }
 
-    /// The hash of all it was fed; the state is freed, and the handle is to nothing after.
-    pub fn finish(&mut self) -> Vec<u8> {
+    /// The hash of all it was fed; the state is freed, and the handle is to nothing after. A
+    /// handle to nothing has no hash to give.
+    pub fn finish(&mut self) -> Vec<u8>
+        requires always !core::ptr::is_null(self.ctx)
+    {
         let mut out = zeros(self.alg.size());
         let mut n: u32 = 0;
         let ok = unsafe("out has the digest's size; ctx is this hasher's") {

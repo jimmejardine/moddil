@@ -492,10 +492,17 @@ impl RawPKey {
         self.kind
     }
 
+    /// The key to give C: a handle to nothing (`none`, or one freed) has none, and traps.
+    fn live(&self) -> *mut EvpPkey
+        requires always !core::ptr::is_null(self.key)
+    {
+        self.key
+    }
+
     /// Its size in bits: the modulus's for RSA, the curve's for EC.
     pub fn bits(&self) -> int {
         unsafe("reads the key") {
-            EVP_PKEY_bits(self.key)
+            EVP_PKEY_bits(self.live())
         }
     }
 
@@ -509,7 +516,7 @@ impl RawPKey {
         match self.kind {
             KeyKind::Ec(_) => {
                 let written = unsafe("out has room for the point; the key is EC") {
-                    let ec = EVP_PKEY_get0_EC_KEY(self.key);
+                    let ec = EVP_PKEY_get0_EC_KEY(self.live());
                     EC_POINT_point2oct(EC_KEY_get0_group(ec), EC_KEY_get0_public_key(ec), POINT_CONVERSION_UNCOMPRESSED, &mut out[0], size(n), core::ptr::null_mut())
                 };
                 assert(count(written) == n);
@@ -517,7 +524,7 @@ impl RawPKey {
             _ => {
                 let mut len = size(n);
                 let ok = unsafe("out is len long") {
-                    EVP_PKEY_get_raw_public_key(self.key, &mut out[0], &mut len)
+                    EVP_PKEY_get_raw_public_key(self.live(), &mut out[0], &mut len)
                 };
                 assert(ok == 1 && count(len) == n);
             }
@@ -534,13 +541,13 @@ impl RawPKey {
         let mut out = zeros(n);
         let ok = match self.kind {
             KeyKind::Ec(_) => unsafe("out is n long; the key is EC") {
-                let d = EC_KEY_get0_private_key(EVP_PKEY_get0_EC_KEY(self.key));
+                let d = EC_KEY_get0_private_key(EVP_PKEY_get0_EC_KEY(self.live()));
                 !core::ptr::is_null(d) && BN_bn2bin_padded(&mut out[0], size(n), d) == 1
             },
             _ => {
                 let mut len = size(n);
                 let got = unsafe("out is len long") {
-                    EVP_PKEY_get_raw_private_key(self.key, &mut out[0], &mut len)
+                    EVP_PKEY_get_raw_private_key(self.live(), &mut out[0], &mut len)
                 };
                 got == 1 && count(len) == n
             }
@@ -561,7 +568,7 @@ impl RawPKey {
         let mut out = zeros(n);
         let mut len = size(n);
         let ok = unsafe("out is len long") {
-            EVP_PKEY_get_private_seed(self.key, &mut out[0], &mut len)
+            EVP_PKEY_get_private_seed(self.live(), &mut out[0], &mut len)
         };
         if ok != 1 || count(len) != n {
             clear_errors();
@@ -574,7 +581,7 @@ impl RawPKey {
     pub fn to_spki_der(&self) -> Vec<u8> {
         let bio = new_bio();
         let ok = unsafe("bio is empty; the key is this handle's") {
-            i2d_PUBKEY_bio(bio, self.key)
+            i2d_PUBKEY_bio(bio, self.live())
         };
         assert(ok == 1);
         contents(bio)
@@ -585,7 +592,7 @@ impl RawPKey {
     pub fn to_pkcs8_der(&self) -> Vec<u8> with fail(AwsLcError) {
         let bio = new_bio();
         let ok = unsafe("bio is empty; the key is this handle's") {
-            i2d_PKCS8PrivateKeyInfo_bio(bio, self.key)
+            i2d_PKCS8PrivateKeyInfo_bio(bio, self.live())
         };
         if ok != 1 {
             free_bio(bio);
@@ -636,7 +643,7 @@ impl RawPKey {
     {
         let ctx = self.pkey_ctx();
         let max = unsafe("reads the key") {
-            EVP_PKEY_size(self.key)
+            EVP_PKEY_size(self.live())
         };
         let mut sig = zeros(max);
         let mut n = size(max);
@@ -683,7 +690,7 @@ impl RawPKey {
         let ctx = md_ctx();
         let mut pctx: *mut EvpPkeyCtx = core::ptr::null_mut();
         let ok = unsafe("ctx is fresh; the key is this handle's") {
-            EVP_DigestSignInit(ctx, &mut pctx, scheme.md(), core::ptr::null(), self.key)
+            EVP_DigestSignInit(ctx, &mut pctx, scheme.md(), core::ptr::null(), self.live())
         };
         if ok != 1 {
             free_md_ctx(ctx);
@@ -692,7 +699,7 @@ impl RawPKey {
         }
         scheme.set_up(pctx, context);
         let max = unsafe("reads the key") {
-            EVP_PKEY_size(self.key)
+            EVP_PKEY_size(self.live())
         };
         let mut sig = zeros(max);
         let mut n = size(max);
@@ -721,7 +728,7 @@ impl RawPKey {
         let ctx = md_ctx();
         let mut pctx: *mut EvpPkeyCtx = core::ptr::null_mut();
         let ok = unsafe("ctx is fresh; the key is this handle's") {
-            EVP_DigestVerifyInit(ctx, &mut pctx, scheme.md(), core::ptr::null(), self.key)
+            EVP_DigestVerifyInit(ctx, &mut pctx, scheme.md(), core::ptr::null(), self.live())
         };
         assert(ok == 1);
         scheme.set_up(pctx, context);
@@ -788,7 +795,7 @@ impl RawPKey {
 
     fn pkey_ctx(&self) -> *mut EvpPkeyCtx {
         let ctx = unsafe("the key is this handle's") {
-            EVP_PKEY_CTX_new(self.key, core::ptr::null())
+            EVP_PKEY_CTX_new(self.live(), core::ptr::null())
         };
         assert(!core::ptr::is_null(ctx));
         ctx

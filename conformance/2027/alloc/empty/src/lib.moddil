@@ -59,7 +59,9 @@ impl Alloc for Counting {
             atomic::fetch_add(self.frees.get(), 1, Ordering::SeqCst)
         };
         self.saw(size);
-        System.free(p, size, align)
+        unsafe("`alloc` took it from `System`, and its buffer gives it back once") {
+            System.free(p, size, align)
+        }
     }
 }
 

@@ -39,7 +39,9 @@ impl Alloc for Limited {
         unsafe("the pointer is to a value that is alive here") {
             atomic::fetch_add(self.left.get(), size, Ordering::SeqCst)
         };
-        System.free(p, size, align)
+        unsafe("`alloc` took it from `System`, and its buffer gives it back once") {
+            System.free(p, size, align)
+        }
     }
 }
 

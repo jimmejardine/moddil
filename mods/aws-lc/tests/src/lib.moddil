@@ -91,6 +91,21 @@ test "hashing in parts is hashing at once" {
     assert(h.finalize() == digest(Digest::Sha3_256, whole.as_slice()));
 }
 
+test "a handle to nothing traps, and gives aws-lc no null pointer" {
+    let hash = try { scope(|_| aws_lc::RawHasher::none(Digest::Sha256).finish().len(), isolate: true)? };
+    assert(hash.is_err());
+    let key = try { scope(|_| aws_lc::RawPKey::none(aws_lc::KeyKind::MlDsa65).bits(), isolate: true)? };
+    assert(key.is_err());
+    let freed = try {
+        scope(|_| {
+            let mut key = aws_lc::RawPKey::generate(aws_lc::KeyKind::Ec(aws_lc::Curve::P256));
+            key.free();
+            key.to_spki_der().len()
+        }, isolate: true)?
+    };
+    assert(freed.is_err());
+}
+
 test "X25519, RFC 7748's exchange" {
     let alice = unhex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");
     let bob = unhex("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb");

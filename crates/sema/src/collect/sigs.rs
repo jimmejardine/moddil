@@ -166,10 +166,11 @@ impl Collector<'_> {
             };
             self.check_c_boundary(&sig, &attrs, &mut ds);
         }
-        // A function marked unsafe to call is a free one (`attr.unsafe.1`): a method is reached
-        // through its trait or a bound, where nothing says a block is needed.
+        // A function marked unsafe to call is a free one (`attr.unsafe.1`), or a method of a
+        // trait of the prelude (`alloc.trait.2`): another method is not marked.
         if let Some(at) = attrs.unsafe_at
             && !matches!(container, Container::Free)
+            && !(matches!(container, Container::Trait(_)) && src == Src::Prelude)
         {
             ds.push(Diagnostic::error(
                 Code::E0218,
