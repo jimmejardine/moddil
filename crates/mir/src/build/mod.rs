@@ -698,7 +698,7 @@ impl Builder<'_> {
     /// converted to.
     fn value_ty(&self, e: ExprId) -> Ty {
         if self.uncoerced != Some(e)
-            && let Some((_, to)) = self.types.deref_coercion(e)
+            && let Some((_, to)) = self.types.derefs().coercion(e)
         {
             return to.clone();
         }

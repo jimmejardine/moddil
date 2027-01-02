@@ -133,7 +133,7 @@ impl Builder<'_> {
         }
         match self.hir.exprs[e].kind {
             ExprKind::Local(l) => Some(self.local_place(l)),
-            ExprKind::Field { .. } if self.types.field_deref(e).is_some() => None,
+            ExprKind::Field { .. } if self.types.derefs().field(e).is_some() => None,
             ExprKind::Field { base, .. } => {
                 let i = self.types.field_index(e)?;
                 let p = self.place_of(base)?;
@@ -235,7 +235,7 @@ impl Builder<'_> {
                     p
                 };
                 // `(*Deref::deref(&base)).f` (`expr.field.deref.1`).
-                let p = match self.types.field_deref(e).cloned() {
+                let p = match self.types.derefs().field(e).cloned() {
                     Some((callee, target)) => self.deref_call(p, callee, target, self.range(e)),
                     None => p,
                 };
@@ -581,7 +581,7 @@ impl Builder<'_> {
         // A borrow used as a borrow of what it dereferences to (`type.deref.coerce.1`): a local
         // holding a `&Rc<T>` passed as a `&T` goes through `deref` as `&x` does.
         if self.uncoerced != Some(e)
-            && let Some((_, to)) = self.types.deref_coercion(e).cloned()
+            && let Some((_, to)) = self.types.derefs().coercion(e).cloned()
         {
             let shared = matches!(to, Ty::Ref(false, _));
             let t = self.temp(to);

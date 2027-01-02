@@ -202,7 +202,7 @@ impl Lent<'_, '_> {
         let mut receiver_lent = false;
         if let Some(r) = receiver {
             let adjust = self.out.adjust(e);
-            let through = self.out.method_deref(e).is_some();
+            let through = self.out.derefs().method(e).is_some();
             let rt = self.out.expr(r);
             let by_mut = match (adjust.autoref, &rt) {
                 (Some(true), _) => true,
@@ -218,7 +218,7 @@ impl Lent<'_, '_> {
                 let found = if through {
                     // What the receiver dereferences to (`b.clear()`, `b` a `Box` of a
                     // refined `Vec`) is what the method is lent.
-                    let target = self.out.method_deref(e).and_then(|d| {
+                    let target = self.out.derefs().method(e).and_then(|d| {
                         let made = &self.items.fns[d.func()].ret;
                         match self.solver.deep(&made.subst(d.args())) {
                             Ty::Ref(_, t) => Some((*t).clone()),
@@ -879,7 +879,7 @@ impl Lent<'_, '_> {
             }
             ExprKind::Field { base, .. } => {
                 // The struct the field is of, reached through `Deref` or not.
-                let (of, at) = match self.out.field_deref(e) {
+                let (of, at) = match self.out.derefs().field(e) {
                     Some((_, t)) => (whole(t.clone()), None),
                     None => (whole(self.out.expr(base)), Some(base)),
                 };

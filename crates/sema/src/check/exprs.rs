@@ -775,8 +775,9 @@ impl Checker<'_> {
             }
             // A field changed through `DerefMut` (`expr.field.deref.1`): a `Box`'s, not an
             // `Rc`'s.
-            ExprKind::Field { base, .. } if self.out.field_through.contains_key(&e) => {
-                let (callee, target) = self.out.field_through[&e].clone();
+            ExprKind::Field { base, .. }
+                if let Some((callee, target)) = self.out.derefs.field(e).cloned() =>
+            {
                 let bt = callee.args()[0].clone();
                 if let Some((tr, func)) = self.op_trait(LangTrait::DerefMut, "deref_mut") {
                     if self.solver.implements(&bt, &tr) == crate::traits::Answer::No {
@@ -796,7 +797,7 @@ impl Checker<'_> {
                         func,
                         args: vec![bt],
                     };
-                    self.out.field_through.insert(e, (callee, target));
+                    self.out.derefs.set_field(e, callee, target);
                 }
                 self.check_through(e, base, what);
             }
@@ -859,7 +860,7 @@ impl Checker<'_> {
             {
                 self.check_mutable(e, "borrowed as `&mut`");
             }
-            ExprKind::Field { .. } if self.out.field_through.contains_key(&e) => {
+            ExprKind::Field { .. } if self.out.derefs.field(e).is_some() => {
                 self.check_mutable(e, "borrowed as `&mut`");
             }
             ExprKind::Field { base, .. }
@@ -1325,7 +1326,7 @@ impl Checker<'_> {
                 func,
                 args: vec![through],
             };
-            self.out.field_through.insert(e, (callee, target.clone()));
+            self.out.derefs.set_field(e, callee, target.clone());
             bt = target;
             found = Some(f);
         }

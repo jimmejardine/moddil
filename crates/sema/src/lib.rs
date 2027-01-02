@@ -29,8 +29,8 @@ mod wrap;
 pub use check::contracts::{Contract, contracts};
 pub use check::units::ParseAs;
 pub use check::{
-    ArgSlot, Callee, Capture, CaptureMode, Effects, Evidence, FnEffects, Inference, Propagated,
-    RestArgs, effects, infer, own_structs, tuple_positions,
+    ArgSlot, Callee, Capture, CaptureMode, Derefs, Effects, Evidence, FnEffects, Inference,
+    Propagated, Quantities, RestArgs, effects, infer, own_structs, tuple_positions,
 };
 pub use collect::implied::runs;
 pub use collect::{item_tree, parse, typed_item_tree};

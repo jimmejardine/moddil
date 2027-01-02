@@ -207,7 +207,7 @@ impl Builder<'_> {
             // At the scrutinee's integer type (`pat.lit.1`).
             PatKind::Int(v) => {
                 let t = self.items.plain(self.types.pat(pat).strip_ref());
-                let c = crate::int_const(&t, self.types.pat_int(pat, v));
+                let c = crate::int_const(&t, self.types.quantities().pat_int(pat, v));
                 self.test_cmp(BinOp::Eq, place, c, fail);
             }
             PatKind::Bool(v) => self.test_cmp(BinOp::Eq, place, Const::Bool(v), fail),
@@ -224,7 +224,10 @@ impl Builder<'_> {
             } => {
                 let t = self.items.plain(self.types.pat(pat).strip_ref());
                 // In the scrutinee's unit (`unit.pat.1`).
-                let (lo, hi) = (self.types.pat_int(pat, lo), self.types.pat_hi(pat, hi));
+                let (lo, hi) = (
+                    self.types.quantities().pat_int(pat, lo),
+                    self.types.quantities().pat_hi(pat, hi),
+                );
                 let bound = |v: moddil_syntax::ast::IntValue| {
                     if chars {
                         Const::Char(

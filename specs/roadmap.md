@@ -819,10 +819,7 @@ not into files of the same `impl`.
 - The type checker's `Checker` (`crates/sema` `check/mod.rs`) has 39 fields. Left in it: a
   closure's state (`closures`, `closure_control`, `closure_calls`, `checking_closures`,
   `result_closures`, `stored`, `stored_anons`), and the requirements left for the end
-  (`kind_reqs`, `copy_reqs`, `assoc_eqs`, `dim_reqs`, `obligations`, `deferred`, `late`). Its
-  result, `Inference`, has 40: what it says of quantities (`unit_convs`, `unit_passthrough`,
-  `unit_rescales`, `unit_parses`, `pat_values`, `fmt_units`) and of values reached through
-  `Deref` (`method_derefs`, `deref_coercions`, `field_through`) are a component each.
+  (`kind_reqs`, `copy_reqs`, `assoc_eqs`, `dim_reqs`, `obligations`, `deferred`, `late`).
 - The ownership checker's `Checker` (`crates/ownership` `borrowck.rs`, 22 fields) has its loans, its
   liveness and its states apart, and its rules are still one `impl` of 2,500 lines: what a
   call lends and keeps, and what leaves the body, each ask only some of it.

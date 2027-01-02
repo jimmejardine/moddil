@@ -30,6 +30,7 @@ mod calls;
 mod closures;
 pub(crate) mod comptime;
 pub(crate) mod contracts;
+mod derefs;
 mod errors;
 mod exprs;
 mod finish;
@@ -41,12 +42,14 @@ mod needs;
 mod operators;
 mod patterns;
 pub(crate) mod placement;
+mod quantities;
 mod raised;
 mod scope;
 pub(crate) mod units;
 
 use bounds::ClosureBounds;
 pub use closures::{Capture, CaptureMode};
+pub use derefs::Derefs;
 pub use errors::Propagated;
 use finish::{Deferred, DeferredChecks, Obligation, Obligations};
 use hints::Hints;
@@ -54,6 +57,7 @@ pub use lent::own_structs;
 pub(crate) use needs::show_effect;
 pub use needs::{Effects, Evidence, FnEffects, effects};
 use needs::{EvidenceMap, Mode, inferred};
+pub use quantities::Quantities;
 use raised::{FailCx, Raised};
 use scope::EffectScope;
 
@@ -182,20 +186,8 @@ impl Escaping {
 /// operators run, and the type errors found.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct Inference {
-    /// The unit conversions of expressions (`unit.conv.1`): each one's value, converted.
-    unit_convs: HashMap<ExprId, crate::units::UnitConv>,
-    /// The method calls on quantities that are their receiver's value (`to_unit`, `value_in`,
-    /// `with_unit`, `per_radian`; `unit.to.1`), and whether it is read through a borrow.
-    unit_passthrough: HashMap<ExprId, bool>,
-    /// The `to_unit::<[u]>(mode)` calls on `int` quantities (`unit.to.1`): the factor, a ratio
-    /// `n / d`, and whether the receiver is read through a borrow.
-    unit_rescales: HashMap<ExprId, (i128, i128, bool, Option<Ty>)>,
-    /// The values of the patterns written with units, in their scrutinee's unit (`unit.pat.1`):
-    /// a literal's, or a range's bounds.
-    pat_values: HashMap<PatId, (IntValue, Option<IntValue>)>,
-    /// The `parse_quantity` calls (`unit.parse.1`): the table of the units they read, and
-    /// whether the quantity is an `int`.
-    unit_parses: HashMap<ExprId, (String, units::ParseAs)>,
+    quantities: Quantities,
+    derefs: Derefs,
     expr_types: Vec<Ty>,
     pat_types: Vec<Ty>,
     local_types: Vec<Ty>,
@@ -210,19 +202,7 @@ pub struct Inference {
     calls: HashMap<ExprId, Callee>,
     compare_calls: HashMap<(ExprId, usize), Callee>,
     fmt_calls: HashMap<ExprId, Callee>,
-    /// For a hole written with its own unit, `{x:[_]}` (`unit.fmt.2`): the text after it.
-    fmt_units: HashMap<ExprId, String>,
     index_calls: HashMap<ExprId, Callee>,
-    /// For a method call through `Deref` (`expr.method.deref.1`): the `deref` or `deref_mut`
-    /// that gives its receiver.
-    method_derefs: HashMap<ExprId, Callee>,
-    /// For a borrow used where a borrow of what it dereferences to is expected
-    /// (`type.deref.coerce.1`): the `deref` or `deref_mut` that converts it, and the borrow
-    /// type it gives.
-    deref_coercions: HashMap<ExprId, (Callee, Ty)>,
-    /// For a field reached through `Deref` (`expr.field.deref.1`): the `deref` or `deref_mut`
-    /// that gives the struct, and the struct's type.
-    field_through: HashMap<ExprId, (Callee, Ty)>,
     literal_calls: HashMap<ExprId, Callee>,
     refined_literals: Vec<(ExprId, Ty)>,
     /// The number literals made by their type's `FromDecimalLiteral` (`num.lit.3`): each with
@@ -256,6 +236,16 @@ pub struct Inference {
 }
 
 impl Inference {
+    /// What the body's quantities are found to do.
+    pub fn quantities(&self) -> &Quantities {
+        &self.quantities
+    }
+
+    /// What gives each value the body reaches through `Deref`.
+    pub fn derefs(&self) -> &Derefs {
+        &self.derefs
+    }
+
     /// The type of expression `e`.
     pub fn expr(&self, e: ExprId) -> Ty {
         self.expr_types.get(index(e)).cloned().unwrap_or(Ty::Error)
@@ -354,49 +344,9 @@ impl Inference {
         self.wrapped.get(&e)
     }
 
-    /// The conversion of `e`'s value to another unit, if it is converted (`unit.conv.1`).
-    pub fn unit_conv(&self, e: ExprId) -> Option<&crate::units::UnitConv> {
-        self.unit_convs.get(&e)
-    }
-
-    /// For a method call on a quantity whose value is its receiver's (`unit.to.1`): whether the
-    /// receiver is read through a borrow.
-    pub fn unit_passthrough(&self, e: ExprId) -> Option<bool> {
-        self.unit_passthrough.get(&e).copied()
-    }
-
-    /// Integer pattern `p`'s value (or a range's low bound) `v`, in its scrutinee's unit if it
-    /// is written with one (`unit.pat.1`).
-    pub fn pat_int(&self, p: PatId, v: IntValue) -> IntValue {
-        self.pat_values.get(&p).map_or(v, |x| x.0)
-    }
-
-    /// Range pattern `p`'s high bound `hi`, in its scrutinee's unit (`unit.pat.1`).
-    pub fn pat_hi(&self, p: PatId, hi: Option<IntValue>) -> Option<IntValue> {
-        self.pat_values.get(&p).map_or(hi, |x| x.1)
-    }
-
-    /// For `s.parse_quantity::<q>()` (`unit.parse.1`): the table of the units it reads, and
-    /// whether the quantity is an `int`.
-    pub fn unit_parse(&self, e: ExprId) -> Option<&(String, units::ParseAs)> {
-        self.unit_parses.get(&e)
-    }
-
-    /// For `x.to_unit::<[u]>(mode)` on an integer quantity (`unit.to.1`): its factor `n / d`,
-    /// whether `x` is read through a borrow, and its number type if that is not `int`.
-    pub fn unit_rescale(&self, e: ExprId) -> Option<(i128, i128, bool, Option<Ty>)> {
-        self.unit_rescales.get(&e).cloned()
-    }
-
     /// For a hole of `fmt"…"`: the `Display::fmt` it calls.
     pub fn fmt_callee(&self, hole: ExprId) -> Option<&Callee> {
         self.fmt_calls.get(&hole)
-    }
-
-    /// For a hole written with its own unit, `{x:[_]}` (`unit.fmt.2`): the text written after
-    /// it, a space and the unit, if it has one.
-    pub fn fmt_unit(&self, hole: ExprId) -> Option<&str> {
-        self.fmt_units.get(&hole).map(String::as_str)
     }
 
     /// For a call with named or left-out arguments: what it passes for each of its function's
@@ -444,25 +394,6 @@ impl Inference {
         self.fn_ptrs.get(&e).copied()
     }
 
-    /// For a method call whose receiver is reached through `Deref` (`expr.method.deref.1`):
-    /// the `deref` (or `deref_mut`) that gives it.
-    pub fn method_deref(&self, e: ExprId) -> Option<&Callee> {
-        self.method_derefs.get(&e)
-    }
-
-    /// For an expression, a borrow, converted to a borrow of what it dereferences to
-    /// (`type.deref.coerce.1`): the `deref` (or `deref_mut`) that converts it, and the borrow
-    /// type it gives.
-    pub fn deref_coercion(&self, e: ExprId) -> Option<&(Callee, Ty)> {
-        self.deref_coercions.get(&e)
-    }
-
-    /// For a field expression whose struct is reached through `Deref` (`expr.field.deref.1`):
-    /// the `deref` (or `deref_mut`) that gives it, and its type.
-    pub fn field_deref(&self, e: ExprId) -> Option<&(Callee, Ty)> {
-        self.field_through.get(&e)
-    }
-
     /// Whether call `e`, of a closure parameter and not marked, passes its errors on as `?`
     /// would.
     pub fn passes_on(&self, e: ExprId) -> bool {
@@ -492,35 +423,32 @@ impl Inference {
     #[must_use]
     pub fn map_types(&self, f: &mut impl FnMut(&Ty) -> Ty) -> Inference {
         let mut out = self.clone();
-        for t in out
-            .expr_types
-            .iter_mut()
-            .chain(out.pat_types.iter_mut())
-            .chain(out.local_types.iter_mut())
-            .chain(out.try_errors.values_mut())
-            .chain(out.dyn_coercions.values_mut())
-            .chain(out.field_through.values_mut().map(|(_, t)| t))
-            .chain(out.deref_coercions.values_mut().map(|(_, t)| t))
-            .chain(out.wrapped.values_mut())
-            .chain(out.refined_literals.iter_mut().map(|(_, t)| t))
-            .chain(out.decimal_literals.iter_mut().map(|(_, t, ..)| t))
+        out.replace_types(f);
+        out
+    }
+
+    /// Replaces each type recorded, those of the callees too, by what `f` gives for it.
+    fn replace_types(&mut self, f: &mut impl FnMut(&Ty) -> Ty) {
+        for t in (self.expr_types.iter_mut())
+            .chain(&mut self.pat_types)
+            .chain(&mut self.local_types)
+            .chain(self.try_errors.values_mut())
+            .chain(self.dyn_coercions.values_mut())
+            .chain(self.wrapped.values_mut())
+            .chain(self.refined_literals.iter_mut().map(|(_, t)| t))
+            .chain(self.decimal_literals.iter_mut().map(|(_, t, ..)| t))
         {
             *t = f(t);
         }
-        for c in out
-            .calls
-            .values_mut()
-            .chain(out.compare_calls.values_mut())
-            .chain(out.fmt_calls.values_mut())
-            .chain(out.index_calls.values_mut())
-            .chain(out.method_derefs.values_mut())
-            .chain(out.deref_coercions.values_mut().map(|(c, _)| c))
-            .chain(out.field_through.values_mut().map(|(c, _)| c))
-            .chain(out.literal_calls.values_mut())
+        for c in (self.calls.values_mut())
+            .chain(self.compare_calls.values_mut())
+            .chain(self.fmt_calls.values_mut())
+            .chain(self.index_calls.values_mut())
+            .chain(self.literal_calls.values_mut())
         {
             *c = c.map(f);
         }
-        out
+        self.derefs.replace_types(f);
     }
 
     /// For a closure expression: what it captures, in the order of its type's captures.

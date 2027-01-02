@@ -18,7 +18,7 @@ impl Builder<'_> {
         if self.unconverted == Some(e) {
             return None;
         }
-        self.types.unit_conv(e).copied()
+        self.types.quantities().conv(e).copied()
     }
 
     /// Evaluates `e` into `dest`, converted to the unit it is wanted in.
@@ -106,9 +106,12 @@ impl Builder<'_> {
         receiver: ExprId,
         args: &[ExprId],
     ) {
-        let (through, rescale) = match self.types.unit_rescale(e) {
+        let (through, rescale) = match self.types.quantities().rescale(e) {
             Some((n, d, through, sized)) => (through, Some((n, d, sized))),
-            None => (self.types.unit_passthrough(e).unwrap_or(false), None),
+            None => (
+                self.types.quantities().passthrough(e).unwrap_or(false),
+                None,
+            ),
         };
         let value = if through {
             let r = self.operand(receiver, args);

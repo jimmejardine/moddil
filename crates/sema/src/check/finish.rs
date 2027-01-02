@@ -239,58 +239,9 @@ impl Inference {
     /// Replaces every inference variable in the recorded types and callees by what it is bound
     /// to, and any left unbound by the error type.
     pub(super) fn resolve_all(&mut self, solver: &mut Solver) {
-        let resolve = |solver: &mut Solver, t: &Ty| erase(&solver.deep(t));
-        for t in &mut self.expr_types {
-            *t = resolve(solver, t);
-        }
-        for t in &mut self.pat_types {
-            *t = resolve(solver, t);
-        }
-        for t in &mut self.local_types {
-            *t = resolve(solver, t);
-        }
-        // A conversion's target, recorded while what it converts to may still be inferred (a
+        // A conversion's target too, recorded while what it converts to may still be inferred (a
         // struct literal's field, before the literal meets its expected type).
-        for t in self
-            .dyn_coercions
-            .values_mut()
-            .chain(self.try_errors.values_mut())
-        {
-            *t = resolve(solver, t);
-        }
-        for c in self.calls.values_mut() {
-            *c = c.map(&mut |t| erase(&solver.deep(t)));
-        }
-        for c in self.compare_calls.values_mut() {
-            *c = c.map(&mut |t| erase(&solver.deep(t)));
-        }
-        for c in self.fmt_calls.values_mut() {
-            *c = c.map(&mut |t| erase(&solver.deep(t)));
-        }
-        for c in self
-            .index_calls
-            .values_mut()
-            .chain(self.literal_calls.values_mut())
-            .chain(self.method_derefs.values_mut())
-        {
-            *c = c.map(&mut |t| erase(&solver.deep(t)));
-        }
-        for t in self
-            .wrapped
-            .values_mut()
-            .chain(self.refined_literals.iter_mut().map(|(_, t)| t))
-            .chain(self.decimal_literals.iter_mut().map(|(_, t, ..)| t))
-        {
-            *t = erase(&solver.deep(t));
-        }
-        for (c, t) in self
-            .field_through
-            .values_mut()
-            .chain(self.deref_coercions.values_mut())
-        {
-            *c = c.map(&mut |t| erase(&solver.deep(t)));
-            *t = erase(&solver.deep(t));
-        }
+        self.replace_types(&mut |t| erase(&solver.deep(t)));
     }
 }
 

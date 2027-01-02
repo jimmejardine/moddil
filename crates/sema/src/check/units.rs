@@ -488,7 +488,7 @@ impl Checker<'_> {
                     continue;
                 }
             }
-            self.out.unit_convs.insert(p.expr, conv);
+            self.out.quantities.set_conv(p.expr, conv);
         }
     }
 }
@@ -601,7 +601,7 @@ impl Checker<'_> {
                     return Some(Ty::Error);
                 };
                 self.no_args(args);
-                self.out.unit_passthrough.insert(e, through);
+                self.out.quantities.set_passthrough(e, through);
                 Some(Ty::quantity(b, v))
             }
             "blend" if u.is_one() && self.items.mask_len(&b).is_some() => self.blend(&call),
@@ -720,14 +720,14 @@ impl Checker<'_> {
                 return Ty::Error;
             }
             let sized = (*b != Ty::Int).then(|| b.clone());
-            self.out.unit_rescales.insert(e, (n, d, through, sized));
+            self.out.quantities.set_rescale(e, (n, d), through, sized);
             return result;
         }
         self.no_args(args);
         // Through a borrow, the value read is converted, not the borrow.
         let at = if through { e } else { receiver };
         self.convert_unit(at, b, u, v, point);
-        self.out.unit_passthrough.insert(e, through);
+        self.out.quantities.set_passthrough(e, through);
         result
     }
 
@@ -767,7 +767,7 @@ impl Checker<'_> {
         let rad = UnitTy::atom(UnitAtom::Named(rad, "rad".into())).pow(k);
         let at = if through { e } else { receiver };
         self.convert_unit(at, b, u, &rest.mul(&rad), false);
-        self.out.unit_passthrough.insert(e, through);
+        self.out.quantities.set_passthrough(e, through);
         Ty::quantity(b.clone(), rest)
     }
 
@@ -985,7 +985,7 @@ impl Checker<'_> {
                     format!("its unit, `{u:?}`, is not known here: name one, `{{x:[m]}}`"),
                 );
             } else if !u.is_one() {
-                self.out.fmt_units.insert(h, format!(" {u:?}"));
+                self.out.quantities.set_hole(h, format!(" {u:?}"));
             }
         }
     }
@@ -1086,7 +1086,7 @@ impl Checker<'_> {
             }
         }
         let err = self.prelude_adt(LangType::UnitParseError, Vec::new());
-        self.out.unit_parses.insert(e, (table, how));
+        self.out.quantities.set_parse(e, table, how);
         Some(self.prelude_adt(LangType::Result, vec![q, err]))
     }
 }
@@ -1219,7 +1219,7 @@ impl Checker<'_> {
                 "this range is empty, so the pattern matches nothing",
             );
         }
-        self.out.pat_values.insert(p, (lo, hi));
+        self.out.quantities.set_pattern(p, lo, hi);
     }
 }
 

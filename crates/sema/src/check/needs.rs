@@ -792,15 +792,13 @@ impl Checker<'_> {
         self.solver.unify(&target, &b);
         let range = self.range(e);
         self.require(base.clone(), trait_ref, range);
-        self.out.deref_coercions.insert(
+        self.out.derefs.set_coercion(
             e,
-            (
-                crate::Callee::Trait {
-                    func,
-                    args: vec![base],
-                },
-                Ty::Ref(m2, std::sync::Arc::new(b)),
-            ),
+            crate::Callee::Trait {
+                func,
+                args: vec![base],
+            },
+            Ty::Ref(m2, std::sync::Arc::new(b)),
         );
         true
     }

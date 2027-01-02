@@ -108,7 +108,7 @@ impl Builder<'_> {
         // A borrow used as a borrow of what it dereferences to: through `deref` or `deref_mut`
         // (`type.deref.coerce.1`).
         if self.uncoerced != Some(e)
-            && let Some((callee, _)) = self.types.deref_coercion(e).cloned()
+            && let Some((callee, _)) = self.types.derefs().coercion(e).cloned()
         {
             let ty = self.ty(e);
             let t = self.cfg.new_local(ty.clone(), None);
@@ -500,15 +500,17 @@ impl Builder<'_> {
             }
             // A quantity's conversion (`unit.to.1`): its receiver's value, or rescaled.
             ExprKind::MethodCall { receiver, args, .. }
-                if self.types.unit_passthrough(e).is_some()
-                    || self.types.unit_rescale(e).is_some() =>
+                if self.types.quantities().passthrough(e).is_some()
+                    || self.types.quantities().rescale(e).is_some() =>
             {
                 self.unit_method(dest, e, receiver, &args);
             }
-            ExprKind::MethodCall { receiver, .. } if self.types.unit_parse(e).is_some() => {
+            ExprKind::MethodCall { receiver, .. } if self.types.quantities().parse(e).is_some() => {
                 self.parse_quantity(dest, e, receiver);
             }
-            ExprKind::MethodCall { receiver, args, .. } if self.types.method_deref(e).is_some() => {
+            ExprKind::MethodCall { receiver, args, .. }
+                if self.types.derefs().method(e).is_some() =>
+            {
                 self.method_call_through_deref(dest, e, receiver, &args);
             }
             ExprKind::MethodCall { args, .. } if self.log_event(e).is_some() => {
@@ -993,7 +995,7 @@ impl Builder<'_> {
     /// units' table.
     fn parse_quantity(&mut self, dest: Local, e: ExprId, receiver: ExprId) {
         use moddil_sema::ParseAs;
-        let (table, how) = self.types.unit_parse(e).cloned().expect("checked");
+        let (table, how) = self.types.quantities().parse(e).cloned().expect("checked");
         let text = self.operand(receiver, &[]);
         let table = Operand::Const(self.cfg.str_const(&table));
         let (func, args) = match how {
@@ -1027,7 +1029,7 @@ impl Builder<'_> {
         args: &[ExprId],
     ) {
         let adjust = self.types.adjust(e);
-        let callee = self.types.method_deref(e).expect("checked").clone();
+        let callee = self.types.derefs().method(e).expect("checked").clone();
         let mutable = self
             .items
             .fns
@@ -1607,7 +1609,7 @@ impl Builder<'_> {
                 Ty::Bool => Some("__event_bool"),
                 _ => None,
             }
-            .filter(|_| spec.is_plain() && self.types.fmt_unit(*h).is_none());
+            .filter(|_| spec.is_plain() && self.types.quantities().hole(*h).is_none());
             let (push, value) = match typed {
                 Some(push) => (push, self.operand(*h, &[])),
                 None => {
@@ -1780,7 +1782,7 @@ impl Builder<'_> {
             }
             // `{x:[_]}`: its unit after it (`unit.fmt.2`).
             if let FmtPiece::Hole(h, _) = p
-                && let Some(unit) = self.types.fmt_unit(*h)
+                && let Some(unit) = self.types.quantities().hole(*h)
             {
                 let c = self.cfg.str_const(unit);
                 self.sink_str(sink, Operand::Const(c), range);

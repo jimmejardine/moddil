@@ -972,7 +972,7 @@ impl Checker<'_> {
                     );
                 }
                 self.require(base.clone(), trait_ref, range);
-                self.out.method_derefs.insert(
+                self.out.derefs.set_method(
                     e,
                     Callee::Trait {
                         func,

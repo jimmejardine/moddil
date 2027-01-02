@@ -65,7 +65,7 @@ impl Builder<'_> {
         if let Some(target) = self.coercion(e) {
             return target;
         }
-        if let Some((_, to)) = self.types.deref_coercion(e).cloned() {
+        if let Some((_, to)) = self.types.derefs().coercion(e).cloned() {
             return to;
         }
         self.ty(e)
