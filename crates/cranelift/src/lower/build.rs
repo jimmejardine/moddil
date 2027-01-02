@@ -119,14 +119,12 @@ impl<'db, M: Target> Compiler<'db, M> {
             sites: Vec::new(),
             made: Made::default(),
             va_thunks: HashMap::new(),
-            places: Vec::new(),
-            place_ids: HashMap::new(),
+            locations: super::locations::Locations::default(),
             lines: lines.then(Vec::new),
             threads,
             uses_alloc: *moddil_sema::installs_alloc(db, program),
             unwinding,
             frames,
-            counted: HashMap::new(),
             fallible: std::collections::HashSet::new(),
             values,
             listed: None,
@@ -340,8 +338,7 @@ impl<M: Target> Compiler<'_, M> {
             e => format!("Cranelift: {e:?}"),
         })?;
         if let Some(u) = &mut self.unwinding {
-            let counted = &self.counted;
-            u.record(id, ctx, |loc| counted.get(&loc).copied());
+            u.record(id, ctx, |loc| self.locations.site(loc));
         }
         Ok(())
     }

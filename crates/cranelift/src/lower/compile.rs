@@ -232,14 +232,13 @@ pub(crate) fn compile_object(
     c.unwind_tables(&[])?;
     c.unwind_table()?;
     let fns = c.lines.take().unwrap_or_default();
-    let places = std::mem::take(&mut c.places);
     let mut product = c.module.finish();
     let symbols = product.functions.clone();
     crate::dwarf::write(
         &mut product.object,
         &fns,
         |f| symbols[f].expect("a function compiled").0,
-        &places,
+        c.locations.places(),
         &files,
     )?;
     product.emit().map_err(CompileError::internal)

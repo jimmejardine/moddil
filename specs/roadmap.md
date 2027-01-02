@@ -811,20 +811,15 @@ L, the others M; `alloc.view.1`)
     not say which value still holds the memory;
   - a message names a field by its number (`p.0` for `p.a`).
 
-**P165. Types that hold too much, and the files they fill** (`crates/sema`, `crates/mir`,
-`crates/wasm`, `crates/cranelift`, `crates/llvm`; each M or L). Found by the codebase review of
+**P165. Types that hold too much, and the files they fill** (`crates/mir`, `crates/wasm`;
+each M). Found by the codebase review of
 January 2027. A type whose methods all read and write one large set of fields has no part that can
 be read or tested alone. Each is divided into components with private state and a narrow interface,
 not into files of the same `impl`.
 - `impl Builder` (`crates/mir` `build/`, 29 fields): what a refined value was lent as its base
-  (`lent_on`, `lent_asked`, `asking`, `placing`). `impl Pass` (`proven.rs`), `impl Translator`
-  (`crates/wasm` `clif.rs`), `impl Collector` (`crates/sema` `collect/mod.rs`, what its derive
-  functions are) and `impl ItemTree` (`items.rs`, the values of its consts) have fewer fields
-  (13 to 20) and long `impl`s.
-- The two backends' `Compiler` (34 and 33 fields, `lower/mod.rs`) share what is declared and
-  the queue of bodies (`moddil_lower::Declared`). Still twice: the data made once for each
-  thing that names it (texts, vtables, consts' slots, tasks' and drops' shims, C's functions
-  and callbacks) and the parts of a program's code.
+  (`lent_on`, `lent_asked`, `asking`, `placing`).
+- `impl Translator` (`crates/wasm` `clif.rs`): a function's code and its locals, its frame, and
+  the control flow are in one type, with the numbers' and the vectors' operators.
 
 **P194. `moddil-llvm` still builds Cranelift** (`crates/ffi`, `crates/interp`; M). Nothing of
 LLVM's crate names it, but `moddil-ffi` makes the interpreter's calls into C with Cranelift's

@@ -35,6 +35,7 @@ mod frames;
 mod frozen;
 mod header;
 mod kept;
+mod locations;
 mod rt;
 mod units;
 mod unwind;
@@ -45,7 +46,7 @@ use std::collections::HashMap;
 use cranelift_jit::JITModule;
 use cranelift_module::{DataId, FuncId};
 use moddil_mir::Mono;
-use moddil_sema::{Db, FileId, FnId, ItemTree, Program, Ty};
+use moddil_sema::{Db, FnId, ItemTree, Program, Ty};
 
 use crate::backend::Target;
 use moddil_layout::Layouts;
@@ -130,11 +131,8 @@ pub(crate) struct Compiler<'db, M: Target> {
     pub(crate) made: Made<DataId, FuncId, FuncId>,
     /// The thunks variadic C functions are called through where a call must set `al`.
     va_thunks: HashMap<FnId, FuncId>,
-    /// The places code comes from: a file and an offset in it, numbered by the source location
-    /// (less one) the lowering gives that code.
-    places: Vec<(FileId, u32)>,
-    /// Each place's number.
-    place_ids: HashMap<(FileId, u32), u32>,
+    /// Where its code comes from.
+    locations: locations::Locations,
     /// For a release build, each compiled function's lines (`None` when not kept).
     pub(crate) lines: Option<Vec<crate::dwarf::FnLines>>,
     /// Whether the code may run on several threads at once, and so lowers atomics as atomic
@@ -149,9 +147,6 @@ pub(crate) struct Compiler<'db, M: Target> {
     unwinding: Option<unwind::Unwinding>,
     /// How its code reaches its task's block of frame words.
     frames: frames::Frames,
-    /// Each counted call's site, by the source location its instruction alone has: how a
-    /// return address is known for a counted call's, where a trap reads them off the frames.
-    counted: HashMap<u32, u32>,
     /// The functions with a MIR body that return a status and take where their error goes
     /// ([`Compiler::returns_status`]).
     fallible: std::collections::HashSet<FuncId>,

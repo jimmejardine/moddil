@@ -40,7 +40,6 @@
 
 use moddil_cast::Fit;
 use moddil_mir::CompileError;
-use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
@@ -195,7 +194,7 @@ impl Unit {
     }
 
     /// The key of the object: of all that was given it, and of what it declares.
-    fn key(&self, counted: &HashMap<u32, u32>) -> String {
+    fn key(&self, counted: &[(u32, u32)]) -> String {
         let mut key = self.key.clone();
         let mut h = Keyed(&mut key);
         let decls = self.object.declarations();
@@ -209,8 +208,6 @@ impl Unit {
         }
         // Which calls are counted, and as which sites: what the unwinding table is made
         // from, with the code.
-        let mut counted: Vec<(u32, u32)> = counted.iter().map(|(a, b)| (*a, *b)).collect();
-        counted.sort_unstable();
         counted.hash(&mut h);
         let key = key.finalize();
         key.iter().map(|b| format!("{b:02x}")).collect()
@@ -340,8 +337,7 @@ impl Compiler<'_, Unit> {
                 .define_function(id, &mut ctx)
                 .map_err(|e| CompileError::internal(format!("Cranelift: {e:?}")))?;
             if let Some(u) = &mut self.unwinding {
-                let counted = &self.counted;
-                u.record(id, &ctx, |loc| counted.get(&loc).copied());
+                u.record(id, &ctx, |loc| self.locations.site(loc));
             }
             self.module.clear_context(&mut ctx);
         }
@@ -576,7 +572,7 @@ fn lower<'db>(
                 entered.push((name(&c, e.entry), name(&c, e.drop_result), e.ret, e.errors));
             }
         }
-        let key = c.module.key(&c.counted);
+        let key = c.module.key(&c.locations.sites());
         lowered.push((key, name, functions, c));
     }
     let keys: Vec<String> = lowered.iter().map(|l| l.0.clone()).collect();

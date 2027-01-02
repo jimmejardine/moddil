@@ -15,7 +15,7 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_module::FuncId;
 use moddil_lower::{Ctx, Emit, Ir, Steps};
 use moddil_mir::{BlockId, Code, Instance, Terminator};
-use moddil_sema::{FileId, Item, Ty};
+use moddil_sema::{Item, Ty};
 use moddil_syntax::TextRange;
 
 use super::Compiler;
@@ -104,7 +104,7 @@ impl<M: Target> Compiler<'_, M> {
             }) => {
                 let sig = &self.items.fns[*f];
                 let at = sig.name_range.start;
-                sig.src.file().map(|file| self.srcloc(file, at))
+                sig.src.file().map(|file| self.locations.at(file, at))
             }
             _ => None,
         };
@@ -163,25 +163,6 @@ impl<M: Target> Compiler<'_, M> {
         }
         self.module.clear_context(&mut ctx);
         Ok(())
-    }
-
-    /// A source location for the counted call at site `site`, from offset `offset` of file
-    /// `file`: the call's alone, so that its return address names the site.
-    fn call_srcloc(&mut self, file: FileId, offset: u32, site: u32) -> ir::SourceLoc {
-        self.places.push((file, offset));
-        let loc = ir::SourceLoc::new(self.places.len().fit::<u32>());
-        self.counted.insert(loc.bits(), site);
-        loc
-    }
-
-    /// The source location of the code from offset `offset` of file `file`.
-    fn srcloc(&mut self, file: FileId, offset: u32) -> ir::SourceLoc {
-        let n = self.places.len().fit::<u32>();
-        let id = *self.place_ids.entry((file, offset)).or_insert(n);
-        if id == n {
-            self.places.push((file, offset));
-        }
-        ir::SourceLoc::new(id + 1)
     }
 }
 
@@ -321,7 +302,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             self.cx.in_call = call.map(|c| c.call);
             if let Some(call) = call.filter(|c| c.entry() == i) {
                 self.cx.point = (i, 0);
-                self.loc = self.c.srcloc(self.cx.file, call.call.start);
+                self.loc = self.c.locations.at(self.cx.file, call.call.start);
                 self.b.set_srcloc(self.loc);
                 self.count_call(call.call);
             } else if call.is_some_and(|c| c.exit() == i) {
@@ -335,7 +316,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 if let Some(span) = bb.spans.get(k)
                     && *span != TextRange::default()
                 {
-                    self.loc = self.c.srcloc(self.cx.file, span.start);
+                    self.loc = self.c.locations.at(self.cx.file, span.start);
                     self.b.set_srcloc(self.loc);
                 }
                 let span = bb.spans.get(k).copied().unwrap_or_default();
@@ -345,7 +326,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             // A terminator of no place of its own (a return the body's end makes) has the
             // place of the code before it.
             if bb.terminator_span != TextRange::default() {
-                self.loc = self.c.srcloc(self.cx.file, bb.terminator_span.start);
+                self.loc = self.c.locations.at(self.cx.file, bb.terminator_span.start);
                 self.b.set_srcloc(self.loc);
             }
             (self.terminator(&bb.terminator, bb.terminator_span))

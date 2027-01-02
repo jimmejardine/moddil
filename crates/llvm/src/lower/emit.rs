@@ -16,6 +16,7 @@ use moddil_sema::{ClosureTy, Db, FnId, Item, ItemTree, Program, TraitRef, Ty};
 use moddil_syntax::TextRange;
 
 use super::body::Lower;
+use super::outside::abi_type;
 use super::{Func, scalar_type};
 use crate::ffi::{self, Block, Type, Value};
 
@@ -527,7 +528,7 @@ impl Ir for Lower<'_, '_> {
         let ir = &self.c.ir;
         let args: Vec<Value> = (args.iter().zip(f.params()))
             .map(|(a, p)| {
-                let (have, want) = (ir.type_of(*a), self.c.abi_type(*p));
+                let (have, want) = (ir.type_of(*a), abi_type(ir, *p));
                 if have == want {
                     *a
                 } else if have == ir.ptr || want == ir.ptr {

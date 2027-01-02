@@ -29,6 +29,7 @@ mod body;
 mod c;
 mod emit;
 mod frozen;
+mod outside;
 pub(crate) mod shim;
 
 use moddil_cast::Fit;
@@ -39,7 +40,7 @@ use moddil_backend::parts::Whose;
 use moddil_layout::{Data, Init, Layouts, Pass, Scalar, TargetSpec, pass_of};
 use moddil_lower::{Declared, Form, Made, Threads, is_closure, types_of};
 use moddil_mir::{Code, DataRef, FnKind, Instance, Instances, Mono, Shim, Site, Slot};
-use moddil_rt::{Abi, RtData, RtFn};
+use moddil_rt::{RtData, RtFn};
 use moddil_sema::{ClosureTy, Db, FnId, Item, ItemTree, LangType, Program, TraitRef, Ty};
 
 use crate::ffi::{self, Type, Value};
@@ -116,11 +117,9 @@ pub(crate) struct Compiler<'db> {
     /// In an object a linker links: its frames' table, and what registers it.
     frames_table: Option<Value>,
     register: Option<Value>,
-    rt: HashMap<RtFn, (Value, Type)>,
-    words: HashMap<RtData, Value>,
-    raise: Option<(Value, Type)>,
+    /// What the module calls and reads outside it.
+    outside: outside::Outside,
     personality: Option<Value>,
-    intrinsics: HashMap<String, (Value, Type)>,
     /// Whether the program installs an allocator (`alloc.with.1`).
     pub(crate) uses_alloc: bool,
     /// The symbols in use, so that no two functions made here share one.
@@ -180,11 +179,8 @@ impl<'db> Compiler<'db> {
             made: Made::default(),
             frames_table: None,
             register: None,
-            rt: HashMap::new(),
-            words: HashMap::new(),
-            raise: None,
+            outside: outside::Outside::default(),
             personality: None,
-            intrinsics: HashMap::new(),
             uses_alloc: *moddil_sema::installs_alloc(db, program),
             names: HashSet::new(),
             part,
@@ -352,79 +348,24 @@ impl<'db> Compiler<'db> {
         self.personality = Some(f);
     }
 
-    /// The LLVM type of a value that crosses a call of the runtime as `a`.
-    fn abi_type(&self, a: Abi) -> Type {
-        let ir = &self.ir;
-        match a {
-            Abi::I8 => ir.i8,
-            Abi::I32 => ir.i32,
-            Abi::I64 => ir.i64,
-            Abi::F32 => ir.f32,
-            Abi::F64 => ir.f64,
-            Abi::Ptr => ir.ptr,
-        }
-    }
-
     /// The runtime's function `f`, to call: its address and its type.
     fn rt_fn(&mut self, f: RtFn) -> (Value, Type) {
-        if let Some(&known) = self.rt.get(&f) {
-            return known;
-        }
-        let ir = &self.ir;
-        let params: Vec<Type> = f.params().iter().map(|a| self.abi_type(*a)).collect();
-        let result = f.result().map_or(ir.void, |a| self.abi_type(a));
-        let fty = ir.fn_type(result, &params);
-        let value = ir.function(f.symbol(), fty);
-        // A byte crosses a C call extended, as the platform's compilers pass one.
-        for (k, p) in f.params().iter().enumerate() {
-            if *p == Abi::I8 {
-                ir.attribute_fn(value, k.fit::<u32>() + 1, ir.attribute("zeroext", 0));
-            }
-        }
-        if f.result() == Some(Abi::I8) {
-            ir.attribute_fn(value, 0, ir.attribute("zeroext", 0));
-        }
-        self.rt.insert(f, (value, fty));
-        (value, fty)
+        self.outside.function(&self.ir, f)
     }
 
-    /// The runtime's `raise` (`moddil_rt::landing`), which throws from code LLVM made.
+    /// The runtime's `raise` ([`outside::Outside::raise`]).
     fn raise_fn(&mut self) -> (Value, Type) {
-        if let Some(known) = self.raise {
-            return known;
-        }
-        let ir = &self.ir;
-        let fty = ir.fn_type(ir.void, &[ir.i8]);
-        let f = ir.function("moddil_rt_raise", fty);
-        ir.attribute_fn(f, ffi::FUNCTION, ir.attribute("noreturn", 0));
-        ir.attribute_fn(f, ffi::FUNCTION, ir.attribute("cold", 0));
-        ir.attribute_fn(f, 1, ir.attribute("zeroext", 0));
-        self.raise = Some((f, fty));
-        (f, fty)
+        self.outside.raise(&self.ir)
     }
 
     /// The address of the runtime's word `d`.
     fn rt_word(&mut self, d: RtData) -> Value {
-        if let Some(&known) = self.words.get(&d) {
-            return known;
-        }
-        let at = match self.link {
-            Link::Process => self.ir.address(d.address() as usize),
-            Link::Object => self.ir.extern_global(d.symbol()),
-        };
-        self.words.insert(d, at);
-        at
+        self.outside.word(&self.ir, self.link, d)
     }
 
     /// LLVM's intrinsic `name`, for the types `over`.
     fn llvm_fn(&mut self, name: &str, over: &[Type]) -> (Value, Type) {
-        let key = format!("{name}{over:?}");
-        if let Some(&known) = self.intrinsics.get(&key) {
-            return known;
-        }
-        let made = self.ir.intrinsic(name, over);
-        self.intrinsics.insert(key, made);
-        made
+        self.outside.intrinsic(&self.ir, name, over)
     }
 
     /// A symbol no function made here has yet, `name` or `name` with a number after it.

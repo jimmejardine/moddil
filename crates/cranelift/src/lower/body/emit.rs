@@ -706,7 +706,7 @@ impl<'a, 'db: 'a, M: Target> Emit<'a, 'db> for Lower<'a, '_, 'db, M> {
         let landing = if quiet { None } else { self.landing() };
         // The call's instruction has a source location of its own, by which its return
         // address is known for this site's.
-        let here = self.c.call_srcloc(self.cx.file, range.start, site);
+        let here = self.c.locations.counted(self.cx.file, range.start, site);
         self.b.set_srcloc(here);
         let mut parts = try_call(&mut self.b, callee, &vals, landing);
         self.b.set_srcloc(self.loc);
