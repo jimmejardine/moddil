@@ -1056,7 +1056,7 @@ impl ItemTree {
     }
 
     /// For a method of an impl of a trait, the trait's declaration of it.
-    fn declared_by(&self, func: FnId) -> Option<FnId> {
+    pub fn declared_by(&self, func: FnId) -> Option<FnId> {
         let sig = &self.fns[func];
         let Container::Impl(k) = sig.container else {
             return None;

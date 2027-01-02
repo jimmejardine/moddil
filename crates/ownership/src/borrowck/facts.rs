@@ -9,7 +9,7 @@ use moddil_sema::{ItemTree, LangType, Ty};
 
 use super::holders::Holders;
 use super::loans::{Keeps, Loans, Part};
-use super::permits::{Flow, Permits, Reach};
+use moddil_sema::permits::{Flow, Permits, Reach};
 
 /// What the item a body is of says of it.
 #[derive(Default)]

@@ -10,7 +10,7 @@ use moddil_syntax::TextRange;
 
 use super::facts::{Facts, direct};
 use super::loans::Part;
-use super::permits::Flow;
+use moddil_sema::permits::Flow;
 
 /// How a value leaves a body.
 #[derive(Clone, Copy, PartialEq, Eq)]

@@ -7,16 +7,18 @@
 //! it, or what it holds. It is made from declared types alone: [`Permits::of_fn`] for a
 //! function (for an impl's method, from the trait's declaration, `view.borrow.5`),
 //! [`Permits::of_closure`] for a closure's call (`view.borrow.6`). Nothing about a body, or
-//! about the types a call gives, goes into one.
+//! about the types a call gives, goes into one. The borrow checker (`moddil-ownership`) reads
+//! it, and what a refinement has from its base does ([`crate::Solver`], `refine.base.1`).
 
 use moddil_cast::Fit;
-use moddil_sema::{
+
+use crate::{
     Container, FnId, ItemTree, Keep, LangTrait, ParamId, Pred, Seen, TraitId, TraitRef, Ty,
 };
 
 /// What of an argument may be somewhere after a call.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub(super) enum Flow {
+pub enum Flow {
     /// Nothing of it.
     No,
     /// What it holds: the borrows in the value given, or in the value the borrow passed
@@ -28,7 +30,7 @@ pub(super) enum Flow {
 
 /// What a signature permits of its arguments (`view.borrow.3`).
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub(super) struct Permits {
+pub struct Permits {
     /// What of each argument the result may hold.
     result: Vec<Flow>,
     /// What of each argument the error may hold.
@@ -51,17 +53,17 @@ pub(super) struct Permits {
 
 impl Permits {
     /// What of argument `i` the result may hold.
-    pub(super) fn result(&self, i: usize) -> Flow {
+    pub fn result(&self, i: usize) -> Flow {
         self.result.get(i).copied().unwrap_or(self.rest)
     }
 
     /// What of argument `i` the error may hold.
-    pub(super) fn error(&self, i: usize) -> Flow {
+    pub fn error(&self, i: usize) -> Flow {
         self.error.get(i).copied().unwrap_or(Flow::No)
     }
 
     /// What of argument `from` the places argument `into` reaches may keep.
-    pub(super) fn keeps(&self, from: usize, into: usize) -> Flow {
+    pub fn keeps(&self, from: usize, into: usize) -> Flow {
         match self.keeps.get(from) {
             Some(row) => row.get(into).copied().unwrap_or(Flow::No),
             // A handler, given after the declared arguments: kept where a place is declared
@@ -72,26 +74,26 @@ impl Permits {
     }
 
     /// Whether parameter `i` is declared a borrow.
-    pub(super) fn by_ref(&self, i: usize) -> bool {
+    pub fn by_ref(&self, i: usize) -> bool {
         self.by_ref.get(i).copied().unwrap_or(false)
     }
 
     /// Whether, through argument `i`, the function changes only the place the borrow it is
     /// declared points to, and none that what is there holds a borrow of: a `&mut Vec<T>`
     /// of a `T` with no bound, whose values it can only move (`view.borrow.4`).
-    pub(super) fn outer(&self, i: usize) -> bool {
+    pub fn outer(&self, i: usize) -> bool {
         self.outer.get(i).copied().unwrap_or(false)
     }
 
     /// The number of declared parameters.
-    pub(super) fn len(&self) -> usize {
+    pub fn count(&self) -> usize {
         self.by_ref.len()
     }
 
     /// What the signature of function `func` permits: of the trait's declaration, for an
     /// impl's method.
-    pub(super) fn of_fn(items: &ItemTree, func: FnId) -> Permits {
-        match super::trait_method(items, func) {
+    pub fn of_fn(items: &ItemTree, func: FnId) -> Permits {
+        match items.declared_by(func) {
             // Its type parameters are the trait's, not those the method is called with.
             Some(t) => Permits::of_decl(items, t),
             None => Permits::of_decl(items, func),
@@ -195,7 +197,7 @@ impl Permits {
     /// what it captured, and the others are as `seen` says the bound declares them. `shared`
     /// says the call has shared access to the closure (`Fn`): it keeps nothing in it;
     /// `borrowed`, that the closure is passed by borrow, not moved into the call.
-    pub(super) fn of_closure(seen: &[Seen], shared: bool, borrowed: bool) -> Permits {
+    pub fn of_closure(seen: &[Seen], shared: bool, borrowed: bool) -> Permits {
         let n = seen.len() + 1;
         let given = |s: &Seen| match s.keep {
             Keep::No => Flow::No,
@@ -255,7 +257,7 @@ impl Permits {
     /// The strictest reading of a closure's own parameters, for one written for no bound
     /// (`view.borrow.6`): everything it is given is lent, and kept only where a parameter's
     /// own type says so.
-    pub(super) fn strictest(items: &ItemTree, params: &[Ty]) -> Vec<Seen> {
+    pub fn strictest(items: &ItemTree, params: &[Ty]) -> Vec<Seen> {
         (params.iter())
             .map(|t| Seen {
                 passed: true,
@@ -278,7 +280,7 @@ impl Permits {
 /// a bound ties every type it names, since its impl knows them all; any value may be made
 /// a `dyn` value; and what a trait's declaration lets its methods do with a borrow as
 /// written, each bound on that trait lets the function do.
-pub(super) struct Reach<'a> {
+pub struct Reach<'a> {
     items: &'a ItemTree,
     /// The number of type parameters; node `n` is the written borrows, node `n + 1` the
     /// values of a type no signature shows.
@@ -311,7 +313,7 @@ pub(super) struct Reach<'a> {
 
 impl<'a> Reach<'a> {
     /// Of the signature of function `func`, as it is declared.
-    pub(super) fn of(items: &'a ItemTree, func: FnId) -> Self {
+    pub fn of(items: &'a ItemTree, func: FnId) -> Self {
         Self::read(items, func, false)
     }
 
@@ -319,7 +321,7 @@ impl<'a> Reach<'a> {
     /// told. The `from` clauses, which say what the borrows of some parameters do, are read
     /// here as what any borrow may do: the body is then held to the signature
     /// ([`Permits`]).
-    pub(super) fn of_body(items: &'a ItemTree, func: FnId) -> Self {
+    pub fn of_body(items: &'a ItemTree, func: FnId) -> Self {
         Self::read(items, func, true)
     }
 
@@ -408,18 +410,18 @@ impl<'a> Reach<'a> {
     /// Whether `t` is a type parameter whose closures are called with shared access alone
     /// (`Fn`), so that they keep nothing they are called with (`view.borrow.6`), and with no
     /// bound but closures': what they fail with may hold it all the same.
-    pub(super) fn keeps_nothing(&self, t: &Ty) -> bool {
+    pub fn keeps_nothing(&self, t: &Ty) -> bool {
         self.shared.contains(t)
             && matches!(t, Ty::Param(i, _) if self.bounded.get(i.index()) == Some(&false))
     }
 
     /// Whether what a value of node `a` holds may come to be held by a value of node `b`.
-    pub(super) fn reaches(&self, a: usize, b: usize) -> bool {
+    pub fn reaches(&self, a: usize, b: usize) -> bool {
         self.reach[a][b]
     }
 
     /// The node of the borrows as written.
-    pub(super) fn written_node(&self) -> usize {
+    pub fn written_node(&self) -> usize {
         self.n
     }
 
@@ -452,7 +454,7 @@ impl<'a> Reach<'a> {
     /// borrow of another type for it: it is checked with the types it declares. A place
     /// that holds a value of a type not known here may hold one, unless that is a type
     /// parameter with no bound but a closure's, which gives no borrow of another type.
-    pub(super) fn lends_of(&self, place: &Ty) -> bool {
+    pub fn lends_of(&self, place: &Ty) -> bool {
         let Some(lent) = &self.lent else {
             return true;
         };
@@ -473,7 +475,7 @@ impl<'a> Reach<'a> {
     /// The nodes `t` names: the type parameters a value of it may hold, reach or be made of
     /// ([`ItemTree::held`]), and the node of hidden values if one may be a `dyn Trait` that
     /// may hold a borrow, or an `impl Trait`. Every node, where the type cannot be followed.
-    pub(super) fn named(&self, t: &Ty) -> Vec<usize> {
+    pub fn named(&self, t: &Ty) -> Vec<usize> {
         let held = self.items.held(t);
         if held.open {
             return (0..self.n + 2).collect();
@@ -843,7 +845,7 @@ impl<'a> Reach<'a> {
     /// With no bound it can only move such a value or let it go (`view.borrow.4`), and a
     /// caller's place it has shared access to, or its own copy of a value, keeps nothing
     /// the caller sees.
-    pub(super) fn changes(&self, ty: &Ty) -> bool {
+    pub fn changes(&self, ty: &Ty) -> bool {
         let hit = |t: &Ty| match t {
             Ty::Ref(true, _)
             | Ty::Assoc(_)

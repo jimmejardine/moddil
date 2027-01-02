@@ -10,8 +10,8 @@ a call gives no type without a size, and no length, that the body it calls canno
 
 - It builds no MIR and changes none: `moddil-mir` does, and a runner needs nothing that is found
   here.
-- It does not decide which borrows a signature lets a result hold: `moddil-sema` reads that
-  (`held.rs`), and this crate holds each body to it.
+- It does not decide which borrows a signature lets a result or an argument hold: `moddil-sema`
+  reads that (`held.rs`, and `Permits` in `permits.rs`), and this crate holds each body to it.
 - It does not find the checks that cannot pass: the facts of `moddil-mir`'s removal of proved checks
   do (`certain_checks`), and `diagnostics` only reports them with its own.
 

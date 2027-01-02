@@ -1,4 +1,4 @@
-use moddil_sema::{Database, FnId, Program};
+use crate::{Database, FnId, Program};
 
 use super::*;
 
@@ -379,7 +379,7 @@ fn a_signature_permits_what_the_rules_say() {
         let db = Database::default();
         let text = format!("{TRAITS}{}\n", row.text);
         let program = Program::single(&db, "t.moddil".to_string(), text);
-        let items = moddil_sema::item_tree(&db, program);
+        let items = crate::item_tree(&db, program);
         // The last function of the name: an impl's method, after its trait's.
         let f = (items.fns.iter())
             .rposition(|f| f.name == row.name && f.src.is_file())

@@ -16,6 +16,7 @@ mod ids;
 mod items;
 mod lower;
 mod modules;
+pub mod permits;
 mod reflect;
 mod reserved;
 mod resolve;

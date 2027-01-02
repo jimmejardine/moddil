@@ -10,7 +10,7 @@ use moddil_sema::{
 
 use super::facts::Facts;
 use super::holders::Holders;
-use super::permits::{Flow, Permits};
+use moddil_sema::permits::{Flow, Permits};
 
 /// What the signatures of the functions a body calls permit.
 pub(super) struct Callees<'a> {
@@ -99,7 +99,11 @@ impl<'a> Call<'a> {
         let spread = closure_args(facts.body, facts.items, b, callee, args);
         let merged = spread.is_none() && closure_trait(facts.items, callee.func()).is_some();
         let passed = spread.unwrap_or_else(|| args.to_vec());
-        let count = if merged { permits.len() } else { passed.len() };
+        let count = if merged {
+            permits.count()
+        } else {
+            passed.len()
+        };
         Call {
             callee,
             permits,

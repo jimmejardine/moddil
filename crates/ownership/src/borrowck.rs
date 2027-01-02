@@ -28,9 +28,10 @@
 //!   destructor cannot be partly moved out of (E0314), except by its own destructor.
 
 use moddil_cast::Fit;
-use moddil_sema::{FnId, LangTrait, Seen};
+use moddil_sema::{LangTrait, Seen};
 use std::collections::{BTreeSet, HashSet};
 
+use moddil_sema::permits::{Permits, Reach};
 use moddil_sema::{Code, Container, Db, Diagnostic, Item, ItemTree, Owner, Program, Ty};
 use moddil_syntax::TextRange;
 
@@ -46,7 +47,6 @@ mod live;
 mod loans;
 mod memory;
 mod moved;
-mod permits;
 mod unwind;
 
 use calls::{Call, Callees};
@@ -59,21 +59,6 @@ use live::Live;
 use loans::{Keeps, Point};
 use memory::Memory;
 use moved::{Moved, PlaceKey, held_on};
-use permits::{Permits, Reach};
-
-/// The trait's method that function `f`, of an impl of the trait, defines.
-fn trait_method(items: &ItemTree, f: FnId) -> Option<FnId> {
-    let sig = &items.fns[f];
-    let Container::Impl(k) = sig.container else {
-        return None;
-    };
-    let t = items.impls[k].trait_ref.as_ref()?;
-    items.traits[t.trait_]
-        .methods
-        .iter()
-        .copied()
-        .find(|&m| items.fns[m].name == sig.name)
-}
 
 /// The ownership and borrow errors in `owner`.
 pub fn borrowck<'db>(db: &'db dyn Db, owner: Owner<'db>) -> &'db Vec<Diagnostic> {
@@ -191,12 +176,12 @@ fn checked<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Checked {
         once,
         captured,
         fails: items.is_view(&fails) || items.may_be_view_but(&fails, &owned),
-        of_trait: matches!(owner.item(db), Item::Fn(i) if trait_method(items, i).is_some()),
+        of_trait: matches!(owner.item(db), Item::Fn(i) if items.declared_by(i).is_some()),
         // Whether the signature its callers see declares a result that holds a borrow: one it
         // may not return is then one the `from` clause leaves out (E0310).
         declares_borrow: match owner.item(db) {
             Item::Fn(i) => {
-                let seen = &items.fns[trait_method(items, i).unwrap_or(i)];
+                let seen = &items.fns[items.declared_by(i).unwrap_or(i)];
                 items.is_view(&seen.ret) || matches!(seen.ret, Ty::Opaque(_)) || seen.ret_lends
             }
             _ => false,

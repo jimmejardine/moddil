@@ -12,7 +12,7 @@ use super::facts::{Facts, direct};
 use super::holders::Holders;
 use super::loans::Part;
 use super::moved::PlaceKey;
-use super::permits::Flow;
+use moddil_sema::permits::Flow;
 
 /// Which loans a place may come to keep.
 #[derive(Default)]
