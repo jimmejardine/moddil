@@ -1,0 +1,47 @@
+// covers: contract.invariant.4
+//
+// An invariant does not read what a field borrows by `&mut`: that is changed with no change made to
+// the view.
+
+view Head {
+    v: &mut Vec<int>,
+    invariant (**v).len() > 0,  //~ E1105
+}
+
+trait Sized2 {
+    fn size(&self) -> int;
+}
+
+impl Sized2 for &mut Vec<int> {
+    fn size(&self) -> int {
+        (**self).len()
+    }
+}
+
+impl Sized2 for int {
+    fn size(&self) -> int {
+        *self
+    }
+}
+
+// For the types the program makes one of.
+view Kept<T: Sized2> {
+    t: T,
+    invariant t.size() > 0,  //~ E1105
+}
+
+// The view's own fields, and what it borrows shared.
+view Cursor {
+    out: &mut [u8],
+    src: &[u8],
+    at: int,
+    invariant 0 <= at && at <= src.len(),
+}
+
+test "a view's invariants" {
+    let n: int = 1;
+    let a = Kept { t: n };
+    let mut x: Vec<int> = [1];
+    let b = Kept { t: &mut x };
+    b.t.clear();
+}

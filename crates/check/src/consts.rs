@@ -13,7 +13,9 @@ use std::fmt::Write as _;
 
 use moddil_mir::{FrozenValue, TrapClass};
 use moddil_sema::hir::{ExprId, ExprKind, TagText};
-use moddil_sema::{Code, Db, Diagnostic, FnId, Home, Item, ModId, Owner, Program, Ty, TypeId};
+use moddil_sema::{
+    Code, Container, Db, Diagnostic, FnId, Home, Item, ModId, Owner, Program, Ty, TypeId,
+};
 use moddil_syntax::TextRange;
 
 use moddil_interp::{Stop, Value, evaluate, frozen, frozen_instance, frozen_item, fuel_of};
@@ -672,7 +674,7 @@ impl Predicate {
         });
         let invariant = items.lang(moddil_sema::LangTrait::Invariant);
         let invariants = items.fns.entries().filter_map(move |(f, sig)| {
-            let moddil_sema::Container::Impl(k) = sig.container else {
+            let Container::Impl(k) = sig.container else {
                 return None;
             };
             let of = &items.impls[k];
@@ -764,7 +766,7 @@ fn check_predicates(walks: &Walks<'_>) -> Vec<Diagnostic> {
         Item::Fn(f) => f,
         _ => FnId::new(0),
     });
-    let mut out = Vec::new();
+    let mut out = lent_read(walks, &of);
     // One that cannot be checked: E1004, at its type.
     let unchecked = |out: &mut Vec<Diagnostic>, generic: bool| {
         let mut told = HashSet::new();
@@ -798,6 +800,56 @@ fn check_predicates(walks: &Walks<'_>) -> Vec<Diagnostic> {
     match walks.calls_of(&alone) {
         Some(graph) => observing(items, &graph, &of, &mut out),
         None => unchecked(&mut out, false),
+    }
+    out
+}
+
+/// The invariants that read a field which holds a `&mut` borrow (`contract.invariant.4`:
+/// E1105): what it borrows is changed through it, or through another borrow made of it, with
+/// no field of the struct changed and so nothing checked. A generic struct is asked for each
+/// instance the program reaches.
+fn lent_read(walks: &Walks<'_>, of: &HashMap<FnId, Predicate>) -> Vec<Diagnostic> {
+    let Walks { db, program, .. } = *walks;
+    let items = walks.items;
+    let mut instances: Vec<moddil_mir::Instance> =
+        of.values().filter_map(|p| p.alone(items)).collect();
+    if let Some(all) = &walks.reached {
+        let reached = all.instances.items().map(|(i, _)| i);
+        instances.extend(reached.filter(|i| !i.targs.is_empty()).cloned());
+    }
+    let mut out = Vec::new();
+    for i in &instances {
+        let Item::Fn(f) = i.item else { continue };
+        let (Some(p), Container::Impl(k)) = (of.get(&f), items.fns[f].container) else {
+            continue;
+        };
+        let Of::Struct(a) = p.of else { continue };
+        let ty = walks.mono.concrete(&items.impls[k].self_ty, &i.targs);
+        // The invariants name the fields, each bound to a local of its name.
+        let body = &moddil_sema::body(db, Owner::new(db, program, i.item)).body;
+        let read: HashSet<&str> = (body.exprs.iter())
+            .filter_map(|(_, x)| match x.kind {
+                ExprKind::Local(l) => Some(body.locals[l].name.as_str()),
+                _ => None,
+            })
+            .collect();
+        let fields = items.adts[a]
+            .variants
+            .first()
+            .map_or(&[][..], |v| &v.fields);
+        for (field, t) in fields.iter().zip(items.field_types(&ty, 0)) {
+            if !read.contains(field.name.as_str()) || !items.holds_mut_borrow(&t) {
+                continue;
+            }
+            let message = format!(
+                "{} reads `{}`, a `{t}`, which holds a `&mut` borrow: what that borrows could be \
+                 changed through it with nothing to check the invariant",
+                p.name(items, &i.targs),
+                field.name
+            );
+            let d = Diagnostic::error(Code::E1105, p.at(items), message);
+            out.extend(moddil_sema::in_file(items, i.item, &[d]));
+        }
     }
     out
 }

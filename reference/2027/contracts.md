@@ -94,6 +94,12 @@ What an `unsafe` block in an invariant reads through a raw pointer is its text's
 (**expr.unsafe.2**): that nothing else changes it. A program of more instances than are walked is
 as **refine.pure.1** says (E1004).
 
+**contract.invariant.4** An invariant does not read a field that holds a `&mut` borrow (E1105, at
+the struct's first invariant): with `view Head { v: &mut Vec<int>, invariant v.len() > 0 }`,
+`h.v.clear()` changes what the field borrows and not the view, so nothing would check it. It may
+read the view's other fields, and a field that holds a shared borrow, whose value nothing changes
+while the view is there. A generic struct is asked for each instance the program reaches.
+
 **contract.trait.1** A trait's method's contracts bind every impl of it: they are checked on
 entry to and return from each impl's method, as its own are, and its own after them on entry. They
 are written in the trait's file and scope, and name the method's parameters as the trait does,
