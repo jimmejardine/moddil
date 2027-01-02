@@ -3,7 +3,8 @@
 //! the platform's linker.)
 //!
 //! [`moddil_backend::Image`] loads it. Its functions' frames ([`crate::eh`]) are registered
-//! with the runtime's unwinder for as long as the image lives.
+//! with the runtime's unwinder for as long as the image lives. Only an x86-64 machine loads one
+//! ([`moddil_backend::Image::loads`]): the runtime's unwinder of LLVM's code is for no other.
 
 #![allow(unsafe_code)]
 
@@ -12,6 +13,7 @@ use moddil_mir::CompileError;
 /// An object's code and data in memory, ready to run.
 pub(crate) struct Image {
     /// The table of its functions' frames, registered with the runtime.
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
     table: Box<[u8]>,
     /// The code: freed after the table is forgotten.
     image: moddil_backend::Image,
@@ -20,7 +22,10 @@ pub(crate) struct Image {
 impl Drop for Image {
     fn drop(&mut self) {
         // SAFETY: the image's code runs no more: what ran it borrowed the image.
-        unsafe { moddil_rt::landing::unregister_frames(self.table.as_ptr()) }
+        #[cfg(target_arch = "x86_64")]
+        unsafe {
+            moddil_rt::landing::unregister_frames(self.table.as_ptr());
+        }
     }
 }
 
@@ -36,7 +41,10 @@ impl Image {
         // SAFETY: the table is in the runtime's layout, of the code just loaded, whose
         // functions keep their frames as `eh::frames` read them; it is forgotten before
         // the code is freed.
-        unsafe { moddil_rt::landing::register_frames(table.as_ptr()) };
+        #[cfg(target_arch = "x86_64")]
+        unsafe {
+            moddil_rt::landing::register_frames(table.as_ptr());
+        }
         Ok(Image { table, image })
     }
 

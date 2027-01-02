@@ -32,16 +32,15 @@ pub fn load(path: &Path) -> Result<(), String> {
 fn system() -> Vec<Library> {
     #[cfg(unix)]
     {
-        let mut v: Vec<Library> = vec![libloading::os::unix::Library::this().into()];
-        #[cfg(not(target_vendor = "apple"))]
-        for name in ["libm.so.6", "libm.so"] {
-            // SAFETY: the system's own maths library.
-            if let Ok(l) = unsafe { Library::new(name) } {
-                v.push(l);
-                break;
-            }
-        }
-        v
+        let maths: &[&str] = if cfg!(target_vendor = "apple") {
+            &[]
+        } else {
+            &["libm.so.6", "libm.so"]
+        };
+        // SAFETY: the system's own maths library.
+        let maths = (maths.iter()).find_map(|&name| unsafe { Library::new(name) }.ok());
+        let process: Library = libloading::os::unix::Library::this().into();
+        std::iter::once(process).chain(maths).collect()
     }
     #[cfg(windows)]
     {

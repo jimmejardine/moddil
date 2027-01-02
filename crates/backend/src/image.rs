@@ -38,6 +38,8 @@ fn outside(name: &str) -> Option<usize> {
         return Some(at as usize);
     }
     match name {
+        // Written for x86-64 only, as are the objects read here.
+        #[cfg(target_arch = "x86_64")]
         "moddil_rt_raise" => return Some(moddil_rt::landing::raise as *const () as usize),
         "memcpy" | "memmove" => return Some(moddil_rt::RtFn::Memmove.address() as usize),
         _ => {}
