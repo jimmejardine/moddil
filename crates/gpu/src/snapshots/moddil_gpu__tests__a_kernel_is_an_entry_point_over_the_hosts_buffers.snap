@@ -231,8 +231,8 @@ fn k_closure(a1_3: Tuple, a2_1: Tuple_1) -> Rgba8_ {
         return _e20;
     }
     l0_3 = _e16;
-    let _e30 = l0_3;
-    return _e30;
+    let _e32 = l0_3;
+    return _e32;
 }
 
 fn _Rgba8_as_Pixel_word(a1_4: Rgba8_) -> u32 {
