@@ -113,13 +113,16 @@ An impl of the refinement's own gives it the trait. They are
   a `dyn` value's types (`Box<dyn Fn(Self)>`, `&dyn Fn(&Self) -> bool`), a channel's end (a
   `&Sender<Self>`; a `Receiver<Self>` given back too), a cell changed through a shared borrow
   (`&Mutex<Self>`), an `Rc<Self>`, or any type argument no field of the type holds;
-- a trait with a function one of whose own bounds names `Self`: on a type parameter of the
-  function (`fn coll<C: FromIterator<Self>>() -> C`, `fn out<S: Sink<Self>>(s: &mut S)`), on an
-  `impl Trait` parameter (`f: impl FnOnce(Self)`, `it: impl Iterator<Item = Self>`), or in a
-  `where` clause of the function (`where Self: Default`). The bound would be met by the
-  refinement and the base's function run with what the base has there, a closure taking the
-  refinement given the base's values among it. `Self::Item`, an associated type of the trait
-  itself, does not name `Self`: it is the base's;
+- a trait with a function one of whose own bounds names `Self` beside a type parameter of the
+  function: one on it (`fn coll<C: FromIterator<Self>>() -> C`, `fn out<S: Sink<Self>>(s: &mut
+  S)`), or on an `impl Trait` parameter (`f: impl FnOnce(Self)`, `it: impl Iterator<Item = Self>`).
+  The caller gives a type that meets the bound for the refinement, and the base's function would
+  run with what that type has for the base, or has not: a closure taking the refinement given the
+  base's values among it. A bound that names `Self` alone, in a `where` clause of the function
+  (`where Self: Default`, `where Vec<Self>: Sink<Self>`), is none: the base's function runs with
+  what the base has, and what it makes is asked. It is one if only the refinement meets it, by an
+  impl of its own. `Self::Item`, an associated type of the trait itself, does not name `Self`: it is
+  the base's;
 - a trait with an associated const whose type holds `Self` (`const ZERO: Self;`): its value is
   the base's, which nothing asks `p` of. The refinement declares its own, in an impl of the
   trait for it;

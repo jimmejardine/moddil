@@ -1373,13 +1373,18 @@ fn a_refinement_does_not_inherit_what_could_give_out_a_base_value() {
         "trait Tr { fn coll<C: FromIterator<Self>>() -> int; } \
          impl Tr for int { fn coll<C: FromIterator<int>>() -> int { 1 } }",
     );
-    refused(
+    // One that names `Self` alone, which the base meets; and which only the refinement does.
+    inherited(
         "trait Tr { fn first(&self) -> int where Self: Default; } \
          impl Tr for int { fn first(&self) -> int where int: Default { 1 } }",
     );
-    refused(
+    inherited(
         "trait Tr { fn all(&self) -> int where Vec<Self>: Default; } \
          impl Tr for int { fn all(&self) -> int where Vec<int>: Default { 1 } }",
+    );
+    refused(
+        "trait Mk { fn mk() -> Self; } impl Mk for Pos { fn mk() -> Pos { 1 } } \
+         trait Tr { fn first(&self) -> int where Self: Mk { 1 } } impl Tr for int {}",
     );
     // A const that holds one; one that holds none is the base's.
     refused("trait Tr { const ZERO: Self; } impl Tr for int { const ZERO: int = 0; }");

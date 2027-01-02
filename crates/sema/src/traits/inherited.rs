@@ -10,7 +10,7 @@
 //! checker holds each impl's body to, and tells each caller.
 
 use super::{Answer, Solver, Source, elaborate};
-use crate::items::{LangTrait, NotInherited, Pred, Unasked};
+use crate::items::{LangTrait, NotInherited, Pred, Unasked, names_self};
 use crate::permits::{Flow, Permits};
 use crate::{FnId, ParamId, TraitRef, Ty};
 
@@ -221,7 +221,9 @@ impl Solver<'_> {
             // What may hold a borrow of one may be known once the trait's arguments are.
             let open = trait_ref.args.iter().any(|t| self.deep(t).has_infer());
             return Some(match no.why {
-                Unasked::View | Unasked::Kept | Unasked::Apart if open && has != Answer::No => {
+                Unasked::View | Unasked::Kept | Unasked::Apart | Unasked::Bound
+                    if open && has != Answer::No =>
+                {
                     Answer::Maybe
                 }
                 _ => Answer::No,
@@ -266,6 +268,7 @@ impl Solver<'_> {
             }
             for &func in &tree.traits[tr.trait_].methods {
                 let why = (tree.unasked(tr.trait_, func))
+                    .or_else(|| self.unmet_by_base(ty, &tr, func))
                     .or_else(|| self.kept_after(ty, &tr, func))
                     .or_else(|| self.apart(ty, &tr, func));
                 if let Some(why) = why {
@@ -278,6 +281,42 @@ impl Solver<'_> {
             }
         }
         None
+    }
+
+    /// Whether function `func` of trait `tr` has a bound of its own that names `Self` and no type
+    /// parameter of the function's (`where Self: Default`), which the base of the refinement `ty`
+    /// does not meet, so that the base's function could not be run where the refinement meets it.
+    /// Where the base does, its function is run as for a value of the base's.
+    fn unmet_by_base(&mut self, ty: &Ty, tr: &TraitRef, func: FnId) -> Option<Unasked> {
+        let tree = self.tree;
+        let of = |me: Ty| -> Vec<Ty> {
+            let mut args = vec![me];
+            args.extend(tr.args.iter().cloned());
+            args
+        };
+        let (here, there) = (of(ty.clone()), of(tree.base(ty)));
+        let saved = self.table.clone();
+        let mut unmet = false;
+        for p in tree.own_bounds(tr.trait_, func) {
+            let named = names_self(&p.ty)
+                || p.trait_ref.args.iter().any(names_self)
+                || p.assoc.iter().any(|(_, t)| names_self(t));
+            if !named {
+                continue;
+            }
+            let (bty, btr) = (p.ty.subst(&there), p.trait_ref.subst(&there));
+            let met = matches!(self.implements(&bty, &btr), Answer::Yes(_))
+                && self.unmet_bound(&there, &bty, p).is_none();
+            if !met {
+                // Nothing calls the function where the refinement does not meet it either.
+                let (hty, htr) = (p.ty.subst(&here), p.trait_ref.subst(&here));
+                let open = |t: &Ty| t.has_infer() || t.any(&|t| matches!(t, Ty::Param(..)));
+                let closed = !open(&hty) && !htr.args.iter().any(open);
+                unmet |= !(closed && self.implements(&hty, &htr) == Answer::No);
+            }
+        }
+        self.table = saved;
+        unmet.then_some(Unasked::Bound)
     }
 
     /// Whether function `func` of trait `tr` is declared with a type that is not the same for

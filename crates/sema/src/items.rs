@@ -16,7 +16,7 @@ mod consts;
 mod questions;
 
 pub(crate) use consts::ConstValues;
-pub(crate) use questions::COPY_CAP;
+pub(crate) use questions::{COPY_CAP, names_self};
 pub use questions::{Lang, LangIds, LangTrait, LangType};
 
 /// Where an item's source is.
@@ -498,9 +498,10 @@ pub(crate) enum Unasked {
     /// closure, a `dyn` value or a function pointer that takes one, a channel's end, a value
     /// changed through a shared borrow (a `Mutex<Self>`), an `Rc<Self>`.
     Given,
-    /// A bound of its own (on a type parameter of the function, an `impl Trait` parameter, a
-    /// `where` clause) names `Self`: the base's function runs with what the base has there,
-    /// which is not what the refinement was asked for.
+    /// A bound of its own names `Self` beside a type parameter of the function (`C:
+    /// FromIterator<Self>`, `f: impl FnOnce(Self)`), which its caller gives a type for that
+    /// meets it for the refinement and not for the base, whose function runs; or names `Self`
+    /// alone (`where Self: Default`), and the base does not meet it.
     Bound,
     /// It is an associated const that holds one: the base's value, which nothing asks.
     Const,

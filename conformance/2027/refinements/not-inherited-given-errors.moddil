@@ -3,8 +3,9 @@
 // A refinement does not have a trait from its base where a function of the trait is given what
 // it could hand a base's value to, or put one in, where the predicate could not be asked: a
 // closure or a `dyn` value that takes one, a channel's end, a cell, an
-// `Rc`; where a bound of the function's own names `Self`, so that the base's function would
-// run with what the base has there; or where the trait has a const that holds one.
+// `Rc`; where a bound of the function's own names `Self` beside what its caller gives, or asks of
+// `Self` what the base does not have, so that the base's function could not run with what meets
+// it; or where the trait has a const that holds one.
 
 use core::cell::UnsafeCell;
 
@@ -110,9 +111,23 @@ trait Collects {
     fn coll<C: FromIterator<Self>>() -> C;
 }
 
+// One the base does not meet, though the refinement does.
+trait Marked {
+    fn mark(&self) -> int;
+}
+
+impl Marked for Pos {
+    fn mark(&self) -> int {
+        1
+    }
+}
+
 trait Needs {
     fn first(&self) -> int
-        where Self: Default;
+        where Self: Marked
+    {
+        self.mark()
+    }
 }
 
 // A const that holds one.
@@ -275,13 +290,7 @@ impl Collects for int {
     }
 }
 
-impl Needs for int {
-    fn first(&self) -> int
-        where int: Default
-    {
-        *self
-    }
-}
+impl Needs for int {}
 
 impl Zero for int {
     const ZERO: int = 0;
@@ -333,5 +342,5 @@ fn main() with suspend {
     // The base has them all, and a method of one is the base's of the value as its base.
     int::with(|q: int| {});
     let w: Q = p.conv();
-    let x: int = int::ZERO + zero::<int>() + p.first();
+    let x: int = int::ZERO + zero::<int>();
 }

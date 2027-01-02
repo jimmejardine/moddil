@@ -41,6 +41,12 @@ set two of whose members have one id", and the interpreter takes each error as t
 A refinement's id is its base's, as what the base's functions fail with is the refinement's as it is
 (`refine.base.2`): where that is given, its id would have to be written again.
 
+**P214. A function whose `where` clause nothing meets is compiled** (`crates/sema`; S). `fn fresh()
+-> Cask where Cask: Default { Cask::default() }`, for a `Cask` with no `Default`, is I0002, "no impl
+has `default` for `Cask`": so is such a function in an impl of a trait that declares the clause of
+`Self`. The function has no type parameters, so it is checked and compiled though nothing can call
+it. The clause should be refused where it is written, or the body left out.
+
 ## Roadmap
 
 **P21. GPU kernels** (`crates/gpu`, `mods/gpu`, `core::gpu`; XL as a whole, each part M unless
@@ -392,8 +398,6 @@ not trust a refined place by its type. What is left, in this order:
   checks ([Potential roadmap](#potential-roadmap), "Checks a condition proves"), once a review
   finds none.
 - **The rules that refuse a trait** are wider than they need be:
-  - a trait with a function one of whose bounds names `Self` is refused whole (`where Self:
-    Default` too), though it is sound where the refinement has that trait from its base;
   - a trait with a const that holds `Self` is refused, where the const's value could be asked
     the predicate when compiling, as a literal is;
   - a base that holds a `dyn` value, a closure or a raw pointer is refused (E1105) whatever

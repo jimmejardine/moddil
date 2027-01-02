@@ -802,15 +802,20 @@ impl ItemTree {
         if sig.is_const_item() {
             return holds(&sig.ret).then_some(Unasked::Const);
         }
-        // Its own bounds, after the trait's: one that names `Self` is checked for the
-        // refinement, and the base's function runs with the base's.
-        let of_trait = &self.traits[t].generics.preds;
-        let named = sig.generics.preds.iter().any(|p| {
-            let own = !of_trait.contains(p)
-                && !(p.trait_ref.trait_ == t && matches!(p.ty, Ty::Param(ParamId::SELF, _)));
-            own && (names_self(&p.ty)
-                || p.trait_ref.args.iter().any(names_self)
-                || p.assoc.iter().any(|(_, t)| names_self(t)))
+        // Its own bounds, after the trait's: one that names `Self` beside a type parameter of
+        // the function is met by what its caller gives for that, which the base's function is
+        // not run with. (One that names `Self` alone is asked of the base: [`crate::Solver`].)
+        let own = self.traits[t].generics.params.len();
+        let named = self.own_bounds(t, m).any(|p| {
+            let types = || {
+                let args = p.trait_ref.args.iter();
+                [&p.ty]
+                    .into_iter()
+                    .chain(args)
+                    .chain(p.assoc.iter().map(|(_, t)| t))
+            };
+            let given = |t: &Ty| t.any(&|t| matches!(t, Ty::Param(i, _) if i.index() >= own));
+            types().any(names_self) && types().any(given)
         });
         if named {
             return Some(Unasked::Bound);
@@ -830,6 +835,15 @@ impl ItemTree {
         // function may put a base's value in, or be handed one through.
         (!(sig.params.iter()).all(|p| self.selfs_reached(&p.ty, &mut Vec::new())))
             .then_some(Unasked::Given)
+    }
+
+    /// The bounds function `m` of trait `t` has of its own, after the trait's.
+    pub(crate) fn own_bounds(&self, t: TraitId, m: FnId) -> impl Iterator<Item = &Pred> {
+        let of_trait = &self.traits[t].generics.preds;
+        (self.fns[m].generics.preds.iter()).filter(move |p| {
+            !of_trait.contains(p)
+                && !(p.trait_ref.trait_ == t && matches!(p.ty, Ty::Param(ParamId::SELF, _)))
+        })
     }
 
     /// Whether every `Self` a value of type `ty`, declared in a trait, holds is one the walk
@@ -1453,7 +1467,7 @@ pub(crate) const COPY_CAP: u64 = 64;
 
 /// Whether `ty`, written in a trait, names `Self` other than as the type an associated type
 /// is of (`Self::Item`, which is the base's for a refinement).
-fn names_self(ty: &Ty) -> bool {
+pub(crate) fn names_self(ty: &Ty) -> bool {
     match ty {
         Ty::Param(ParamId::SELF, _) => true,
         Ty::Assoc(a) if matches!(a.self_ty, Ty::Param(ParamId::SELF, _)) => {

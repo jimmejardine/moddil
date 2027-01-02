@@ -1,0 +1,126 @@
+// covers: refine.base.1, refine.base.2
+
+// A refinement has from its base a trait with a function that asks something of `Self` in a
+// `where` clause of its own, where the base meets it: what the function makes is asked.
+
+type Pos = int where self > 0;
+
+trait Resets {
+    fn reset(&mut self)
+        where Self: Default;
+    fn less(&self, n: int) -> Self
+        where Self: Default;
+}
+
+impl Resets for int {
+    fn reset(&mut self)
+        where int: Default
+    {
+        *self = int::default();
+    }
+
+    fn less(&self, n: int) -> int
+        where int: Default
+    {
+        *self - n
+    }
+}
+
+fn reset<T: Resets + Default>(x: &mut T) {
+    x.reset();  //~ trap
+}
+
+fn less<T: Resets + Default>(x: &T, n: int) -> T {
+    x.less(n)  //~ trap
+}
+
+test "what it makes" {
+    let p: Pos = 9;
+    less(&p, 5)  // => 4
+    ;
+    less(&p, 9);
+}
+
+test "what it changes" {
+    let mut p: Pos = 9;
+    reset(&mut p);
+}
+
+// One of a type made of `Self`, and one that names it in the trait's arguments.
+trait Joins<T> {
+    fn join(&self) -> T;
+}
+
+impl Joins<int> for Vec<int> {
+    fn join(&self) -> int {
+        let mut t = 0;
+        for x in self {
+            t += *x;
+        }
+        t - 5
+    }
+}
+
+impl Joins<Pos> for Vec<Pos> {
+    fn join(&self) -> Pos {
+        self[0]
+    }
+}
+
+trait Total {
+    fn total(all: &Vec<Self>) -> Self
+        where Vec<Self>: Joins<Self>;
+}
+
+impl Total for int {
+    fn total(all: &Vec<int>) -> int
+        where Vec<int>: Joins<int>
+    {
+        all.join()
+    }
+}
+
+fn total<T: Total>(all: &Vec<T>) -> T
+    where Vec<T>: Joins<T>
+{
+    T::total(all)  //~ trap
+}
+
+test "one of a type made of it" {
+    let all: Vec<Pos> = [3, 4];
+    total(&all)  // => 2
+    ;
+    let few: Vec<Pos> = [1, 2];
+    total(&few);
+}
+
+// One neither the refinement nor its base meets: nothing calls the function.
+#[derive(Debug)]
+struct Cask {
+    n: int,
+}
+
+type Full = Cask where self.n > 0;
+
+trait Holds {
+    fn held(&self) -> int;
+    fn fresh() -> Self
+        where Self: Default
+    {
+        Self::default()
+    }
+}
+
+impl Holds for Cask {
+    fn held(&self) -> int {
+        self.n
+    }
+}
+
+fn held<T: Holds>(x: &T) -> int {
+    x.held()
+}
+
+test "one nothing meets" {
+    held(&(Full::new(Cask { n: 2 }) ?! "full"))  // => 2
+}
