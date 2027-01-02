@@ -1,24 +1,26 @@
 //! The settings a program is checked for (`comptime.config.check.1`).
 //!
-//! A type or an item `if const` chooses outside a template exists for one target and one
-//! configuration, so a program that has any is not one program: it is checked once for each
-//! *setting*, a target and a configuration of the mod being built, that decides some such
-//! condition differently. An `if const` expression in compile-time code (a `const fn`, a const
-//! item, a `const { }` block, a refinement's predicate, an invariant) counts too: its value may be
-//! a length or a const argument, or say that a literal is of a refinement. Whether the build is a
-//! debug one (`target.debug`) is part of the target. The conditions are read from the files'
-//! syntax, before anything is collected, so a program with none is checked once, as it always was.
-//! A value of the configuration that is used as one (`config.LIMIT`) is another in each
-//! configuration that changes it, so it distinguishes them as a condition does.
-//! Code that names `usize` or `isize` is a condition too: compile-time code may find another value
-//! of one where a pointer is 32 bits wide (`num.types.2`).
+//! A type, an item, a member or an arm `if const` chooses outside a template exists for one target
+//! and one configuration, so a program that has any is not one program: it is checked once for each
+//! *setting*, a target and a configuration of the mod being built, that decides some such condition
+//! differently. An `if const` expression in compile-time code (a `const fn`, a const item, a `const
+//! { }` block, a refinement's predicate, an invariant) counts too: its value may be a length or a
+//! const argument, or say that a literal is of a refinement. Whether the build is a debug one
+//! (`target.debug`) is part of the target. The conditions are read from the files' syntax
+//! ([`asks`]), before anything is collected, so a program with none is checked once, as it always
+//! was. A value of the configuration that is used as one (`config.LIMIT`) is another in each
+//! configuration that changes it, so it distinguishes them as a condition does. Code that names
+//! `usize` or `isize` is a condition too: compile-time code may find another value of one where a
+//! pointer is 32 bits wide (`num.types.2`).
 
-use moddil_project::Project;
+use moddil_project::{Config, Project};
 
+use crate::db::SourceFile;
 use crate::{Db, Diagnostic, FileId, ModId, Program};
 use moddil_syntax::SyntaxKind as K;
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::target::{Arch, ConfigValue, Field, Os, Pred, Target};
+use moddil_syntax::{SyntaxNode, TextRange};
 
 /// What a program is checked for: a target, and a configuration of the mod being built.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,7 +45,7 @@ const TARGETS: [(Os, Arch); 7] = [
 /// The settings of a project: the conditions that choose its types and items, and the settings
 /// that decide them differently.
 #[derive(Clone, Debug)]
-pub struct Settings {
+struct Settings {
     /// Each condition: the mod it is in, and the predicate.
     conditions: Vec<(ModId, Pred)>,
     /// The values of the configuration of the mod being built that its code uses as values.
@@ -64,54 +66,49 @@ struct Decided {
 }
 
 impl Settings {
-    /// The settings of `project`, the first the one for this machine and the configuration
-    /// the project has chosen.
-    pub fn of(project: &Project) -> Settings {
+    /// The settings of `program`, whose mods have the configurations `configs`: the first is
+    /// the one for this machine and the configuration chosen.
+    fn of(db: &dyn Db, program: Program, configs: &[Config]) -> Settings {
+        let files: Vec<(ModId, &Asks)> = program
+            .files(db)
+            .iter()
+            .map(|f| (f.mod_, asks(db, f.source)))
+            .collect();
         let mut conditions = Vec::new();
-        // Whether an expression asks for `target.debug`. (A type or an item that does is an
-        // error in every build.)
-        let mut by_build = false;
-        let narrow = Pred::Is(Field::Arch(Arch::Wasm32), true);
-        for m in by_width(project) {
-            conditions.push((m, narrow.clone()));
-        }
-        for f in &project.files {
-            // A file with none, as most are, is not parsed for them.
-            if !f.text.contains("if const") {
-                continue;
+        let mut add = |m: ModId, p: &Pred| {
+            if !conditions.contains(&(m, p.clone())) {
+                conditions.push((m, p.clone()));
             }
-            let root = moddil_syntax::parse(&f.text).syntax();
-            for node in root.descendants_of(|k| matches!(k, K::IF_TYPE | K::ITEM_IF | K::IF_EXPR)) {
-                // An expression's chooses no type or item, unless compile-time code has it:
-                // its value may be a length or a const argument (`generic.const.4`).
-                if node.kind() == K::IF_EXPR
-                    && !(node.token(K::CONST_KW).is_some() && comptime(&node))
-                {
-                    continue;
-                }
-                let mod_ = ModId::new(f.mod_ as usize);
-                // One in a template is decided by its type, and is no predicate.
-                if let Some(Ok(p)) = node
-                    .children()
-                    .find_map(ast::Expr::cast)
-                    .map(|c| Pred::from_expr(&c))
-                {
-                    by_build |= node.kind() == K::IF_EXPR && p.has_debug();
-                    if !conditions.contains(&(mod_, p.clone())) {
-                        conditions.push((mod_, p));
-                    }
+        };
+        // What compile-time code finds may be another where a pointer is 32 bits wide, whether
+        // or not it names a type as wide itself: it may have a struct's field, or a
+        // refinement's `self`.
+        let narrow = Pred::Is(Field::Arch(Arch::Wasm32), true);
+        for (m, _) in files.iter().filter(|(_, f)| f.by_width) {
+            add(*m, &narrow);
+        }
+        for (m, f) in &files {
+            f.conditions.iter().for_each(|p| add(*m, p));
+        }
+        let by_build = files.iter().any(|(_, f)| f.by_build);
+        let own = &configs[0];
+        let mut used: Vec<String> = Vec::new();
+        for (_, f) in files.iter().filter(|(m, _)| *m == ModId::ROOT) {
+            for name in &f.used {
+                let has = own.defaults.iter().any(|(d, _)| d == name);
+                if has && !own.named.is_empty() && !used.contains(name) {
+                    used.push(name.clone());
                 }
             }
         }
         let mut out = Settings {
             conditions,
-            used: used(project),
+            used,
             distinct: Vec::new(),
             untaken: Vec::new(),
         };
         // This machine first, and the configuration chosen first: the first setting is the one
         // the project is read for, and each other is named by the first target that has it.
-        let own = &project.mods[0].config;
         let host = Target::host();
         let mut targets = vec![host];
         targets.extend(
@@ -148,9 +145,9 @@ impl Settings {
                 });
             }
         }
-        out.untaken = untaken(project, &all);
+        out.untaken = untaken(&files, own, &all);
         for s in all {
-            let goes = out.goes(project, &s);
+            let goes = out.goes(configs, &s);
             if !out.distinct.iter().any(|(_, g)| *g == goes) {
                 out.distinct.push((s, goes));
             }
@@ -165,16 +162,15 @@ impl Settings {
 
     /// How each condition goes under `setting`. One that is not of its mod's configuration
     /// is reported where it is checked, and goes neither way here.
-    fn goes(&self, project: &Project, setting: &Setting) -> Decided {
-        let own = &project.mods[0].config;
-        let own = own.values_of(setting.configuration.as_deref());
+    fn goes(&self, configs: &[Config], setting: &Setting) -> Decided {
+        let own = configs[0].values_of(setting.configuration.as_deref());
         let own = own.unwrap_or_default();
         let value = |name: &String| own.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone());
         let conditions = self
             .conditions
             .iter()
             .map(|(m, p)| {
-                let config = &project.mods[m.index()].config;
+                let config = &configs[m.index()];
                 let values = if *m == ModId::ROOT {
                     config.values_of(setting.configuration.as_deref())
                 } else {
@@ -192,33 +188,23 @@ impl Settings {
     }
 
     /// The settings that differ: the first is the one the project was read for.
-    pub fn distinct(&self) -> impl Iterator<Item = &Setting> {
+    fn distinct(&self) -> impl Iterator<Item = &Setting> {
         self.distinct.iter().map(|(s, _)| s)
     }
 
     /// Which of [`Settings::distinct`] decides every condition as `setting` does.
-    pub fn like(&self, project: &Project, setting: &Setting) -> usize {
-        let goes = self.goes(project, setting);
+    fn like(&self, configs: &[Config], setting: &Setting) -> usize {
+        let goes = self.goes(configs, setting);
         self.distinct
             .iter()
             .position(|(_, g)| *g == goes)
             .unwrap_or(0)
     }
 
-    /// How many settings differ.
-    pub fn len(&self) -> usize {
-        self.distinct.len()
-    }
-
-    /// Whether there is but one setting: the program is one program.
-    pub fn is_empty(&self) -> bool {
-        self.distinct.len() <= 1
-    }
-
     /// How the settings at `indices` of [`Settings::distinct`] are named beside a diagnostic
     /// only they have: the configuration and the target of the first, each only if the
     /// diagnostic is not there under every one. Nothing if every setting has it.
-    pub fn label(&self, indices: &[usize]) -> String {
+    fn label(&self, indices: &[usize]) -> String {
         let Some(&first) = indices.first() else {
             return String::new();
         };
@@ -275,36 +261,114 @@ impl Settings {
     }
 }
 
-/// The values of the configuration of `project`'s own mod that its code uses as values
-/// (`comptime.config.3`), not in an `if const` condition: each once.
-fn used(project: &Project) -> Vec<String> {
-    let mut out = Vec::new();
-    let config = &project.mods[0].config;
-    if config.named.is_empty() {
+/// What one file asks of the setting it is checked for.
+struct Asks {
+    /// The conditions that choose its types, items, members and arms, and those of its
+    /// compile-time code, each once.
+    conditions: Vec<Pred>,
+    /// Whether an expression asks for `target.debug`. (A type or an item that does is an error
+    /// in every build.)
+    by_build: bool,
+    /// Whether it names `usize` or `isize`.
+    by_width: bool,
+    /// The values of its mod's configuration it uses as values (`comptime.config.3`), not in an
+    /// `if const` condition.
+    used: Vec<String>,
+    /// Each chain of `if const` that chooses a type, items, members or arms.
+    chains: Vec<Chain>,
+}
+
+/// A chain of `if const`: its conditions in order, and where its branches are, one more if it
+/// ends in an `else`.
+struct Chain {
+    conditions: Vec<Pred>,
+    branches: Vec<TextRange>,
+}
+
+/// What `file` asks: read from its syntax alone, so an edit asks again only of the file edited.
+#[salsa::tracked(returns(ref), no_eq)]
+fn asks(db: &dyn Db, file: SourceFile) -> Asks {
+    let text = file.text(db);
+    let mut out = Asks {
+        conditions: Vec::new(),
+        by_build: false,
+        by_width: false,
+        used: Vec::new(),
+        chains: Vec::new(),
+    };
+    // A file with none of these, as most are, is not parsed for them.
+    let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
+    if !has(&["if const", "config", "usize", "isize"]) {
         return out;
     }
-    for f in &project.files {
-        if f.mod_ != 0 || !f.text.contains("config") {
-            continue;
-        }
-        let root = moddil_syntax::parse(&f.text).syntax();
+    let root = crate::parse(db, file).syntax();
+    if has(&["usize", "isize"]) {
+        let tokens = root.tokens();
+        out.by_width = tokens.iter().any(|t| matches!(t.text(), "usize" | "isize"));
+    }
+    if has(&["config"]) {
         for node in root.descendants_of(|k| k == K::FIELD_EXPR) {
-            let Some(name) = ast::Expr::cast(node.clone())
+            let name = ast::Expr::cast(node.clone())
                 .and_then(|e| moddil_syntax::target::config(&e))
-                .filter(|n| config.defaults.iter().any(|(d, _)| d == n))
-            else {
+                .filter(|n| !out.used.contains(n) && !in_condition(&node));
+            out.used.extend(name);
+        }
+    }
+    if has(&["if const"]) {
+        for node in root.descendants_of(|k| matches!(k, K::IF_TYPE | K::ITEM_IF | K::IF_EXPR)) {
+            if node.kind() != K::IF_EXPR {
+                // A chain is taken from its first `if const`.
+                if node.parent().is_none_or(|p| p.kind() != node.kind()) {
+                    out.chains.extend(chain(&node));
+                }
+            } else if !(node.token(K::CONST_KW).is_some() && comptime(&node)) {
+                // An expression's chooses no type or item, unless compile-time code has it:
+                // its value may be a length or a const argument (`generic.const.4`).
                 continue;
-            };
-            if !out.contains(&name) && !in_condition(&node) {
-                out.push(name);
+            }
+            // One in a template is decided by its type, and is no predicate.
+            if let Some(p) = condition(&node) {
+                out.by_build |= node.kind() == K::IF_EXPR && p.has_debug();
+                if !out.conditions.contains(&p) {
+                    out.conditions.push(p);
+                }
             }
         }
     }
     out
 }
 
+/// The condition of `node`, an `if const`, if it is one on the target and the configuration.
+fn condition(node: &SyntaxNode) -> Option<Pred> {
+    let cond = node.children().find_map(ast::Expr::cast)?;
+    Pred::from_expr(&cond).ok()
+}
+
+/// The chain that starts at `head`; `None` if a condition is not one that chooses there: one in
+/// a template, or on whether a build is a debug one, which is reported where it is.
+fn chain(head: &SyntaxNode) -> Option<Chain> {
+    let mut out = Chain {
+        conditions: Vec::new(),
+        branches: Vec::new(),
+    };
+    let mut at = Some(head.clone());
+    while let Some(n) = at.take() {
+        out.conditions
+            .push(condition(&n).filter(|p| !p.has_debug())?);
+        let mut inner = n
+            .children()
+            .filter(|c| matches!(c.kind(), K::TYPE_BLOCK | K::ITEM_BLOCK) || c.kind() == n.kind());
+        out.branches.extend(inner.next().map(|b| b.text_range()));
+        match inner.next() {
+            Some(next) if next.kind() == n.kind() => at = Some(next),
+            last => out.branches.extend(last.map(|b| b.text_range())),
+        }
+    }
+    Some(out)
+}
+
 /// Whether `node` is in the condition of an `if const`.
-fn in_condition(node: &moddil_syntax::SyntaxNode) -> bool {
+fn in_condition(node: &SyntaxNode) -> bool {
     let up: Vec<_> = node.ancestors().collect();
     up.windows(2).any(|w| {
         let (of, parent) = (&w[0], &w[1]);
@@ -317,31 +381,12 @@ fn in_condition(node: &moddil_syntax::SyntaxNode) -> bool {
     })
 }
 
-/// The mods of `project` whose code names `usize` or `isize`, each once. What compile-time code
-/// finds may then be another where a pointer is 32 bits wide, whether or not it names one itself:
-/// it may have a struct's field, or a refinement's `self`.
-fn by_width(project: &Project) -> Vec<ModId> {
-    let word = |t: &str| t == "usize" || t == "isize";
-    let mut out = Vec::new();
-    for f in &project.files {
-        let mod_ = ModId::new(f.mod_ as usize);
-        let may = f.text.contains("usize") || f.text.contains("isize");
-        if may
-            && !out.contains(&mod_)
-            && (moddil_syntax::parse(&f.text).syntax().tokens().iter()).any(|t| word(t.text()))
-        {
-            out.push(mod_);
-        }
-    }
-    out
-}
-
 /// Whether `node` is in compile-time code: a `const fn`, a const item or a `const { }` block, or
 /// what is asked of a value made there: a refinement's predicate, which a literal is asked when
 /// compiling (`refine.lit.1`), or a struct's invariant; or a parameter's or a field's default
 /// value. (A trait's method is none, though compile-time code may call it: one with an `if const`
 /// stops the evaluation, `moddil_interp::Stop::PerBuild`.)
-fn comptime(node: &moddil_syntax::SyntaxNode) -> bool {
+fn comptime(node: &SyntaxNode) -> bool {
     node.ancestors().any(|a| match a.kind() {
         K::CONST_ITEM
         | K::CONST_BLOCK
@@ -358,62 +403,24 @@ fn comptime(node: &moddil_syntax::SyntaxNode) -> bool {
     })
 }
 
-/// The branches of `if const` types and items in the mod being built that none of `settings`
-/// takes: each an error, since nothing checks one. A dependency's are its own to check, under
-/// its own configurations.
-fn untaken(project: &Project, settings: &[Setting]) -> Vec<Diagnostic> {
+/// The branches of the `if const`s in the mod being built, configured by `own`, that none of
+/// `settings` takes: each an error, since nothing checks one. A dependency's are its own to
+/// check, under its own configurations.
+fn untaken(files: &[(ModId, &Asks)], own: &Config, settings: &[Setting]) -> Vec<Diagnostic> {
     let mut out = Vec::new();
-    let own = &project.mods[0].config;
-    for (f, file) in project.files.iter().enumerate() {
-        if file.mod_ != 0 || !file.text.contains("if const") {
+    for (f, (mod_, asks)) in files.iter().enumerate() {
+        if *mod_ != ModId::ROOT {
             continue;
         }
-        let root = moddil_syntax::parse(&file.text).syntax();
-        for head in root.descendants_of(|k| matches!(k, K::IF_TYPE | K::ITEM_IF)) {
-            // A chain is taken from its first `if const`.
-            if head.parent().is_some_and(|p| p.kind() == head.kind()) {
-                continue;
-            }
-            // Its conditions in order, and its branches: one more, if it ends in an `else`.
-            let mut conditions = Vec::new();
-            let mut branches = Vec::new();
-            let mut at = Some(head.clone());
-            while let Some(n) = at.take() {
-                let Some(Ok(p)) = n
-                    .children()
-                    .find_map(ast::Expr::cast)
-                    .map(|c| Pred::from_expr(&c))
-                else {
-                    // In a template, or not a condition: reported where it is checked.
-                    conditions.clear();
-                    break;
-                };
-                // Whether a build is a debug one chooses no type or item: reported where it is.
-                if p.has_debug() {
-                    conditions.clear();
-                    break;
-                }
-                conditions.push(p);
-                let mut inner = n.children().filter(|c| {
-                    matches!(c.kind(), K::TYPE_BLOCK | K::ITEM_BLOCK) || c.kind() == n.kind()
-                });
-                branches.extend(inner.next());
-                match inner.next() {
-                    Some(next) if next.kind() == n.kind() => at = Some(next),
-                    Some(last) => branches.push(last),
-                    None => {}
-                }
-            }
-            if conditions.is_empty() {
-                continue;
-            }
-            let mut taken = vec![false; branches.len()];
+        for c in &asks.chains {
+            let mut taken = vec![false; c.branches.len()];
             let mut decided = true;
             for s in settings {
                 let Some(values) = own.values_of(s.configuration.as_deref()) else {
                     continue;
                 };
-                let holds: Option<Vec<bool>> = conditions
+                let holds: Option<Vec<bool>> = c
+                    .conditions
                     .iter()
                     .map(|p| p.configured(&values).ok().map(|p| p.eval(&s.target)))
                     .collect();
@@ -421,7 +428,7 @@ fn untaken(project: &Project, settings: &[Setting]) -> Vec<Diagnostic> {
                     decided = false;
                     break;
                 };
-                let branch = holds.iter().position(|h| *h).unwrap_or(conditions.len());
+                let branch = holds.iter().position(|h| *h).unwrap_or(holds.len());
                 if let Some(t) = taken.get_mut(branch) {
                     *t = true;
                 }
@@ -429,10 +436,10 @@ fn untaken(project: &Project, settings: &[Setting]) -> Vec<Diagnostic> {
             if !decided {
                 continue;
             }
-            for (b, _) in branches.iter().zip(&taken).filter(|(_, t)| !**t) {
+            for (at, _) in c.branches.iter().zip(&taken).filter(|(_, t)| !**t) {
                 let mut d = Diagnostic::error(
                     crate::Code::E1007,
-                    b.text_range(),
+                    *at,
                     "no target and no configuration the manifest declares takes this branch, so \
                      nothing checks it",
                 );
@@ -449,27 +456,50 @@ fn untaken(project: &Project, settings: &[Setting]) -> Vec<Diagnostic> {
 #[derive(Clone, Debug)]
 pub struct Checks {
     settings: Settings,
-    /// The configuration the project chose for the mod being built.
-    chosen: Option<String>,
+    /// The configuration of each of the project's mods, its own first.
+    configs: Vec<Config>,
     /// The program in each of the settings that differ: the first is the one the project is
     /// read for, this machine's with the configuration chosen.
     programs: Vec<Program>,
+    /// Every program made, by its setting: one is used again if an edit asks for it again.
+    made: Vec<(Setting, Program)>,
 }
 
 impl Checks {
     /// `project`'s programs, one for each setting that differs.
     pub fn of(db: &dyn Db, project: &Project) -> Checks {
-        let settings = Settings::of(project);
         let first = Program::of_project(db, project);
-        let programs = settings
-            .distinct()
-            .map(|s| first.in_setting(db, project, s))
-            .collect();
-        Checks {
-            settings,
-            chosen: project.mods[0].config.chosen.clone(),
-            programs,
+        let configs: Vec<Config> = project.mods.iter().map(|m| m.config.clone()).collect();
+        let mut out = Checks {
+            settings: Settings::of(db, first, &configs),
+            configs,
+            programs: vec![first],
+            made: Vec::new(),
+        };
+        out.make(db);
+        out
+    }
+
+    /// Finds the settings again, after an edit to the program's files: one may have a condition
+    /// it had not, or no longer have one. [`Checks::program`] stays as it is.
+    pub fn refresh(&mut self, db: &dyn Db) {
+        self.settings = Settings::of(db, self.program(), &self.configs);
+        self.make(db);
+    }
+
+    /// Makes the program of each setting that differs.
+    fn make(&mut self, db: &dyn Db) {
+        let first = self.program();
+        let mut programs = Vec::new();
+        for s in self.settings.distinct() {
+            let made = self.made.iter().find(|(m, _)| m == s).map(|(_, p)| *p);
+            programs.push(made.unwrap_or_else(|| {
+                let p = first.in_setting(db, &self.configs[0], s);
+                self.made.push((s.clone(), p));
+                p
+            }));
         }
+        self.programs = programs;
     }
 
     /// The program in each setting that differs, [`Checks::program`] first.
@@ -484,12 +514,12 @@ impl Checks {
 
     /// The program as it is for `target`: [`Checks::program`], unless `if const` chooses its
     /// types or items otherwise there.
-    pub fn program_for(&self, project: &Project, target: Target) -> Program {
+    pub fn program_for(&self, target: Target) -> Program {
         let setting = Setting {
             target,
-            configuration: self.chosen.clone(),
+            configuration: self.configs[0].chosen.clone(),
         };
-        self.programs[self.settings.like(project, &setting)]
+        self.programs[self.settings.like(&self.configs, &setting)]
     }
 
     /// The diagnostics of every setting, `of` giving a program's: each once, one that not

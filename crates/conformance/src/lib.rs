@@ -111,7 +111,7 @@ impl Checked {
         let mut db = moddil_check::database();
         let checks = moddil_sema::Checks::of(&db, project);
         let program = checks.program();
-        let wasm = checks.program_for(project, Target::WASM);
+        let wasm = checks.program_for(Target::WASM);
         // Not as the paths are written, which go through the test's own directory.
         let standard = standard.canonicalize().ok();
         let theirs: Vec<ModId> = (1..project.mods.len())

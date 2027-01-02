@@ -300,20 +300,17 @@ impl Program {
         Program::of_project_for(db, project, Target::host())
     }
 
-    /// This program, of `project`, as it is checked for `setting` (`comptime.config.check.1`):
-    /// the same files, so a change to one is a change to both, with the setting's target and
-    /// its configuration of the mod being built.
-    pub fn in_setting(
+    /// This program as it is checked for `setting` (`comptime.config.check.1`): the same files,
+    /// so a change to one is a change to both, with the setting's target and its configuration
+    /// of the mod being built, which `config` declares.
+    pub(crate) fn in_setting(
         self,
         db: &dyn Db,
-        project: &moddil_project::Project,
+        config: &moddil_project::Config,
         setting: &crate::Setting,
     ) -> Program {
         let mut mods = self.mods(db).clone();
-        if let Some(values) = project.mods[0]
-            .config
-            .values_of(setting.configuration.as_deref())
-        {
+        if let Some(values) = config.values_of(setting.configuration.as_deref()) {
             mods[0].config = values;
         }
         let target = setting.target;

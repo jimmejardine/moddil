@@ -114,6 +114,12 @@ trap and shows the values of the first `assert` (the last test of
 S). "a trap while unwinding ends the program" failed 2 of 600 runs under the parallel runtime: its
 task can end before it is cancelled. It should wait for what only its cancelling ends.
 
+**P213. The language server forgets unsaved text when it reads a project again** (`crates/lsp`; S).
+`Analysis` keeps an open file's text only in its program, so `reload` (a watched file changed) and
+`locate` (a file new to the mod) read every other open file from the disk. Its next edit, a range of
+the editor's text, is then applied to the disk's. Found by reading the code, not seen. The open
+files' texts belong in `Analysis`, put in place of the disk's by `load` and dropped on closing.
+
 ## Roadmap
 
 **P21. GPU kernels** (`crates/gpu`, `mods/gpu`, `core::gpu`; XL as a whole, each part M unless
@@ -315,8 +321,6 @@ and padding.
 
 **P100. Compile-time configuration** (`crates/syntax`, `crates/sema`; each M;
 `comptime.config.1` and after)
-- The language server finds a program's settings only when it reads the program: a condition
-  added while editing counts after the next reload.
 - Each setting is collected and checked whole. Sharing what the settings agree on (the mods no
   condition reaches) makes a program with many settings cheaper.
 

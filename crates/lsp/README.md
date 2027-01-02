@@ -21,6 +21,8 @@ hints, completion and formatting, over the same queries `moddil check` uses.
 ## What must stay true
 
 - An edit recomputes only what depends on it (`tests/analysis.rs`).
+- A program is checked in every setting its text asks for as it is now, not as it was when the
+  program was read (`a_condition_added_while_editing_is_checked_in_each_configuration`).
 - Positions are converted at the edge: inside, everything is a byte offset (`src/text.rs`).
 - The server answers the protocol's requests in order (`tests/server.rs`).
 

@@ -54,7 +54,7 @@ pub use items::{
 pub use lower::{Lowered, body};
 use moddil_project::Capability;
 pub use modules::{Member, PathError};
-pub use settings::{Checks, Setting, Settings};
+pub use settings::{Checks, Setting};
 pub use traits::{Adjust, Answer, Lit, Pick, Solver, Source, Table, elaborate};
 pub use ty::{
     AdtValue, AnonTy, AssocTy, ClosureKind, ClosureTy, ConstValue, LenOp, LenOpKind, LenSum, Num,

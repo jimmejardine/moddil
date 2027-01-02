@@ -69,8 +69,8 @@ struct Root {
     /// The manifest's directory, or the file.
     at: PathBuf,
     program: Program,
-    /// The program in each setting it is checked for (`comptime.config.check.1`), as its files
-    /// were when it was read; none if it could not be read.
+    /// The program in each setting it is checked for (`comptime.config.check.1`); none if it
+    /// could not be read.
     checks: Option<moddil_sema::Checks>,
     /// Each file's path on disk, by its index in the program, canonical.
     paths: Vec<PathBuf>,
@@ -237,8 +237,11 @@ impl Analysis {
         };
         // Every setting's, one that not every setting has saying which do. A mod checked
         // before as it is now is not checked again (`moddil_check::cache`).
-        let found = match &self.roots[r].checks {
-            Some(c) => moddil_check::cache::diagnostics(&mut self.db, c).0,
+        let found = match &mut self.roots[r].checks {
+            Some(c) => {
+                c.refresh(&self.db);
+                moddil_check::cache::diagnostics(&mut self.db, c).0
+            }
             None => moddil_check::diagnostics(&self.db, self.roots[r].program),
         };
         let root = &self.roots[r];

@@ -206,7 +206,7 @@ impl Checked {
     /// The program as it is for `target`: `program`, unless `if const` chooses its types or
     /// items otherwise there (`comptime.config.type.1`).
     pub(crate) fn program_for(&self, target: moddil_syntax::target::Target) -> Program {
-        self.checks.program_for(&self.project, target)
+        self.checks.program_for(target)
     }
 
     pub(crate) fn items(&self) -> &ItemTree {

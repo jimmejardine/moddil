@@ -364,3 +364,53 @@ fn size(m: &core::collections::HashMap<int, int>, own: HashMap) -> int {
         .unwrap_or_default();
     assert!(!hover.contains("x: int"), "{hover}");
 }
+
+#[test]
+fn a_condition_added_while_editing_is_checked_in_each_configuration() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("lsp/configured");
+    moddil_test_support::write(
+        dir.join("moddil.toml"),
+        "[mod]\nname = \"configured\"\nedition = \"2027\"\n\n[config]\nA = false\nN = 1\n\n\
+         [configurations.on]\nA = true\nN = 2\n",
+    );
+    let path = dir.join("src/lib.moddil");
+    let plain = "fn f() -> int {\n    1\n}\n";
+    moddil_test_support::write(&path, plain);
+    let mut a = Analysis::new();
+    let mut problems = |text: &str| {
+        assert!(a.set_text(&path, text), "the file is a program");
+        let found = a.problems(&path);
+        let found = found.into_iter().flat_map(|(_, ps)| ps);
+        found.map(|p| (p.code, p.message)).collect::<Vec<_>>()
+    };
+    assert_eq!(problems(plain), []);
+
+    // A condition only the other configuration holds, with an error in its branch.
+    let item =
+        format!("{plain}if const config.A {{\n    fn g() -> int {{\n        true\n    }}\n}}\n");
+    let found = problems(&item);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "E0201");
+    assert!(found[0].1.contains("in configuration `on`"), "{found:?}");
+
+    // A value the other configuration changes.
+    let value = format!("{plain}const C: [int; config.N] = [1];\n");
+    let found = problems(&value);
+    assert!(
+        found
+            .iter()
+            .any(|(_, m)| m.contains("in configuration `on`")),
+        "{found:?}"
+    );
+
+    // A branch nothing takes.
+    let never = format!("{plain}if const config.N == 9 {{\n    fn g() {{}}\n}}\n");
+    let found = problems(&never);
+    assert_eq!(
+        found.iter().map(|(c, _)| &c[..]).collect::<Vec<_>>(),
+        ["E1007"]
+    );
+
+    // And none of them, once they are gone.
+    assert_eq!(problems(plain), []);
+}

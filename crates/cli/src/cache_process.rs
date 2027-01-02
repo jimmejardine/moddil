@@ -622,7 +622,7 @@ fn check_in(warm: &mut Vec<Warm>, request: &Value) -> Option<Value> {
         _ => None,
     };
     if let Some(target) = target.filter(|_| error.is_none()) {
-        program::reached_c(&w.db, w.checks.program_for(&project, target), target);
+        program::reached_c(&w.db, w.checks.program_for(target), target);
     }
     Some(json!({"shown": String::from_utf8_lossy(&shown), "error": error, "knew": known}))
 }
