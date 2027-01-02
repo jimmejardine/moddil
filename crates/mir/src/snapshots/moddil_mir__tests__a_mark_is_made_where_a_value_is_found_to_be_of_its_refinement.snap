@@ -576,11 +576,9 @@ fn new(_1: Pos) -> Big fails RefinementError {
 
 fn holds_ref(_1: &Pos) -> bool {
     // _1: self
-    let _2: Pos;
 
     bb0: {
-        _2 = (*_1);
-        _0 = Gt(_2, const 100);
+        _0 = Gt((*_1), const 100);
         StorageDead(_1);
         return;
     }

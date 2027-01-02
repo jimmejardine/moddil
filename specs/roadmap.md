@@ -437,9 +437,6 @@ the profiler L; [`toolchain.md`](toolchain.md))
 predicate in safe code is closed but P201 to P203, which a review found. The pass that removes
 checks still does not trust a refined place by its type: that waits for those, and for a review
 that finds none.
-- A predicate cannot hand `self` to a function that takes a borrow of a base that is not
-  `Copy` (`type Alone = Rc<int> where Rc::strong_count(&self) == 1;` is E0201): only a method
-  call takes either a value or a borrow.
 - A closure written before the refined value it is given, in a call's arguments, does not take
   its parameter's type from it.
 - The rules that refuse a trait are wider than they need be:

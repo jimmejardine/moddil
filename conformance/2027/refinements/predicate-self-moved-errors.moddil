@@ -1,0 +1,9 @@
+// covers: refine.1
+
+// A predicate reads the value, and does not use it up.
+
+const fn long(s: String) -> bool {
+    s.len() > 3
+}
+
+type Taken = String where long(self);  //~ E0303 E0304

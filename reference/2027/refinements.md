@@ -4,8 +4,9 @@ A refinement is a type of the values of another type, its **base**, for which a 
 a validated newtype ([`specs/correctness.md`: Validated newtypes](../../specs/correctness.md#validated-newtypes-lightweight-refinements)).
 
 **refine.1** `type X = T where p;` declares the refined type `X`, of the values of `T` for which
-`p` holds; in `p`, `self` is the value. `type X = T;`, without `where`, declares an alias: `X` is
-`T`. `p` is a `bool` and is compile-time code
+`p` holds; in `p`, `self` is the value, a `T`, which `p` reads and does not use up (E0303):
+a function that borrows it is given `&self` (`where short(&self)`). `type X = T;`, without
+`where`, declares an alias: `X` is `T`. `p` is a `bool` and is compile-time code
 ([Compile-time evaluation](comptime.md)): pure, calling only `const fn`s and the prelude's
 functions (E1001). The base may itself be a refinement (`type Big = Pos where self > 1;`, for
 `type Pos = int where self > 0;`): a `Big` is a `Pos` for which `p` holds too, and wherever
@@ -57,7 +58,7 @@ Generic code no call reaches has no instance, and is not checked.
 **refine.base.1** An `X` is used as its base: it converts to `T` where a `T` is expected (and a
 `&X` to a `&T`), the base's
 methods and operators apply to it and give values of the base (`p + 1` is an `int`; `v[0]`
-and `v[1..]` are the base's, an array's too; a refined number indexes as its base, `v[p]`,
+and `v[1..]` are the base's, an array's too, and so is the `*b` of a refined `Box`; a refined number indexes as its base, `v[p]`,
 unless the type is indexed by the refinement itself), and it has
 every trait its base has but those below, unless it has an impl of its own of it
 (**refine.own.1**). A compound assignment to a refined number (`p -= 1`) is an error (E0205):

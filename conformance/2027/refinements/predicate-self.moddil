@@ -1,0 +1,122 @@
+// covers: refine.1, refine.pat.2, refine.base.2, refine.base.3
+
+// In a predicate `self` is the value, whatever its type and however it is asked: when one is
+// made, after a change, and of a value matched through a borrow.
+
+#[derive(Debug, Clone)]
+struct Pair {
+    a: String,
+    b: int,
+}
+
+const fn short(s: &String) -> bool {
+    s.len() < 4
+}
+
+const fn rising(xs: &[int]) -> bool {
+    let mut last = 0;
+    for x in xs {
+        if *x <= last {
+            return false;
+        }
+        last = *x;
+    }
+    true
+}
+
+const fn whole(p: &Pair) -> bool {
+    p.a.len() == p.b
+}
+
+const fn positive(n: int) -> bool {
+    n > 0
+}
+
+const fn all<T: PartialOrd>(v: &Vec<T>, least: &T) -> bool {
+    v.iter().all(|x| x >= least)
+}
+
+type Word = String where short(&self);
+type Steps = [int; 3] where rising(&self);
+type Whole = Pair where whole(&self) && short(&self.a);
+type Held = Box<int> where *self > 0;
+type Kept = Box<int> where positive(*self);
+type Seen = &int where *self > 0 && positive(**(&self));
+type Pos = int where positive(self) && *(&self) < 100;
+type Many<T: PartialOrd> = Vec<T> where self.len() > 0 && all(&self, &self[0]);
+
+fn kind(s: &String) -> int {
+    match s {
+        w: Word => w.len(),
+        _       => -1,
+    }
+}
+
+fn push(s: &mut String) {
+    s.push_str("x");
+}
+
+fn raise(n: &mut int, by: int) {
+    *n += by;
+}
+
+test "a function that takes a borrow is given one" {
+    let mut w = Word::new("ab".to_string()) ?! "short";
+    push(&mut w);
+    w.len()  // => 3
+    ;
+    kind(&"abc".to_string()) + kind(&"abcd".to_string())  // => 2
+    ;
+    push(&mut w);  //~ trap
+}
+
+test "an array, a struct and a generic one" {
+    let s = Steps::new([1, 2, 3]) ?! "steps";
+    s[2]  // => 3
+    ;
+    let p = Whole::new(Pair { a: "ab".to_string(), b: 2 }) ?! "whole";
+    p.b  // => 2
+    ;
+    let mut m = Many::new([2, 3, 2]) ?! "many";
+    m.push(5);
+    m.len()  // => 4
+    ;
+    m.push(1);  //~ trap
+}
+
+test "one that is not met is an error" {
+    let r = try {
+        Steps::new([1, 1, 3])?;
+        0
+    } catch {
+        e => e.clause.len(),
+    };
+    r  // => 13
+}
+
+test "what a box holds" {
+    let mut h = Held::new(Box::new(5)) ?! "held";
+    raise(&mut *h, -2);
+    *h  // => 3
+    ;
+    let k = Kept::new(Box::new(5)) ?! "kept";
+    *k  // => 5
+    ;
+    let n = 7;
+    let s = Seen::new(&n) ?! "seen";
+    *s  // => 7
+    ;
+    let p = Pos::new(4) ?! "positive";
+    p + 0  // => 4
+    ;
+    raise(&mut *h, -3);  //~ trap
+}
+
+test "what a box holds, written" {
+    let mut h = Held::new(Box::new(5)) ?! "held";
+    *h = 9;
+    *h -= 2;
+    *h  // => 7
+    ;
+    *h = 0;  //~ trap
+}

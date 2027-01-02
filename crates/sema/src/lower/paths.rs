@@ -452,7 +452,14 @@ impl Lowerer<'_> {
             self.check_os(*func, range);
         }
         match r {
-            Resolved::Local(l) => self.alloc(ExprKind::Local(l), range),
+            Resolved::Local(l) => {
+                let local = self.alloc(ExprKind::Local(l), range);
+                if self.pointed == Some(l) {
+                    self.alloc(ExprKind::Deref(local), range)
+                } else {
+                    local
+                }
+            }
             // A const item's value: a call of it.
             Resolved::Fn(func, args) if self.items.fns[func].is_const_item() => {
                 let callee = self.alloc(ExprKind::Fn { func, args }, range);

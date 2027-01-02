@@ -2055,6 +2055,7 @@ impl Collector<'_> {
         let mut new_sig = sig("new", refined, error, true);
         new_sig.generics = new_generics;
         // For a value matched through a borrow, the test of what it points to (`refine.pat.2`).
+        // The predicate's `self` is that value in it too (`Lowerer::pointed`).
         let scalar = matches!(ty, Ty::Int | Ty::Num(_) | Ty::Bool | Ty::Char | Ty::Error);
         let by_ref = (!scalar).then(|| {
             let mut s = sig("holds_ref", Ty::Bool, Ty::Never, false);

@@ -390,16 +390,27 @@ impl Checker<'_> {
         }
     }
 
+    /// Whether `*` is defined for a value of type `t`: a borrow, or a type with `Deref`.
+    fn derefs(&mut self, t: &Ty) -> bool {
+        matches!(t, Ty::Ref(..))
+            || self
+                .op_trait(LangTrait::Deref, "deref")
+                .is_some_and(|(tr, _)| self.solver.implements(t, &tr) != crate::traits::Answer::No)
+    }
+
     /// `*x`: what a borrow or, in `unsafe`, a raw pointer points to, or what `Deref` gives.
     fn deref_expr(&mut self, e: ExprId, x: ExprId) -> Ty {
         let range = self.range(e);
         let t = self.infer(x);
         self.solver.table.default_literal(&t);
-        // A refinement of a borrow is dereferenced as its base (`refine.view.1`).
+        // A refinement of a borrow is dereferenced as its base (`refine.view.1`), and so is one
+        // of a type with `Deref` (`refine.base.1`): what it gives to change is a part of the
+        // refined value, asked once it is changed (`refine.base.3`).
         let t = match self.norm(&t) {
-            r @ Ty::Refined(..) if matches!(self.items.plain(&r), Ty::Ref(..)) => {
-                self.items.plain(&r)
-            }
+            r @ Ty::Refined(..) => match self.items.plain(&r) {
+                base @ (Ty::Ref(..) | Ty::Adt(..)) if self.derefs(&base) => base,
+                _ => r,
+            },
             t => t,
         };
         match t {

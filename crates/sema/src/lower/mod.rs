@@ -157,6 +157,10 @@ struct Lowerer<'a> {
     /// In a trait's method's `ensures` function (`contract.trait.1`): its olds parameter, and
     /// how many `old(e)` have been read from it so far, in order.
     olds_from: Option<(LocalId, usize)>,
+    /// In a refinement's `holds_ref`, its parameter, a borrow: the predicate's `self` is the
+    /// value it points to, as it is the value itself in `holds`, so that it is written of a
+    /// value for both (`f(&self)`, `*self`).
+    pointed: Option<LocalId>,
 }
 
 impl<'a> Lowerer<'a> {
@@ -185,6 +189,7 @@ impl<'a> Lowerer<'a> {
             received: None,
             anon_depth: 0,
             olds_from: None,
+            pointed: None,
         }
     }
 
@@ -455,6 +460,7 @@ impl<'a> Lowerer<'a> {
                 else_: None,
             }
         });
+        self.pointed = (sig.name == "holds_ref").then_some(this);
         let pred = node_at(root, K::TYPE_ITEM, sig.node)
             .and_then(|n| n.children().find_map(ast::Expr::cast));
         let pred = match pred {

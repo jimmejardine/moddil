@@ -1,0 +1,16 @@
+// covers: refine.1
+
+// A predicate reads the value: it does not use it up, nor change it.
+
+const fn short(s: &String) -> bool {
+    s.len() < 4
+}
+
+const fn cut(s: &mut int) -> bool {
+    *s = 0;
+    true
+}
+
+type Given = String where short(self);  //~ E0201
+
+type Changed = int where cut(&mut self);  //~ E0301
