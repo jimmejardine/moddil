@@ -318,6 +318,14 @@ fn vectors_strings_and_boxes() {
     );
 }
 
+/// Values of no size are there once counted: filling a vector with them takes no time.
+#[test]
+fn a_vector_of_values_of_no_size_is_filled_at_once() {
+    let text =
+        "fn main() -> int { let v: Vec<()> = Vec::filled((), 9223372036854775807); v.len() }";
+    assert_eq!(value(text), "9223372036854775807");
+}
+
 #[test]
 fn drops_run_in_order_and_once() {
     // Each destructor traps when armed: which line traps says which value was dropped first.

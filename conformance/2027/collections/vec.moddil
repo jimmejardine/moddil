@@ -196,6 +196,9 @@ test "a vector of copies of a value" {
         sum += *x;
     }
     sum  // => 1500.0
+    ;
+    let units = Vec::filled((), 70000);
+    units.len()  // => 70000
 }
 
 test "a slice's elements added at the end" {

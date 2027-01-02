@@ -278,11 +278,14 @@ pub trait Bufs<'a, 'db: 'a>: Emit<'a, 'db> {
                 let fits = self.cmp(Cmp::Sle, k, room);
                 self.check(fits, TrapClass::CapacityExceeded, range);
                 let v = self.operand(&args[1])?;
-                let first = elem.at(self, p, n);
-                self.each(k, |lw, i| {
-                    let at = elem.at(lw, first, i);
-                    lw.write(&PlaceRef::at(at, ty), v)
-                })?;
+                // (Elements without a size are there once counted, however many.)
+                if elem.stride > 0 {
+                    let first = elem.at(self, p, n);
+                    self.each(k, |lw, i| {
+                        let at = elem.at(lw, first, i);
+                        lw.write(&PlaceRef::at(at, ty), v)
+                    })?;
+                }
                 let end = self.add(n, k);
                 self.store_word(end, b, w);
                 Val::Unit

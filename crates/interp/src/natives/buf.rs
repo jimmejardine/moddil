@@ -145,7 +145,8 @@ impl Natives<'_> {
             }
             BufOp::ExtendRepeat => {
                 let n = usize::try_from(args[2].as_int()).unwrap_or(0);
-                if n > cap.n - xs.len() {
+                // Here an element takes room whatever its type's size.
+                if n > cap.n - xs.len() || xs.try_reserve(n).is_err() {
                     return Err(TrapClass::CapacityExceeded);
                 }
                 xs.resize(xs.len() + n, args[1].clone());
