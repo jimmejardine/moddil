@@ -424,8 +424,6 @@ nothing.
   `assert`'s parts (their types' tables and source would have to be in the program); and a C
   library (`moddil build --lib`) says only that a function called from C trapped, not which trap
   it was, nor where.
-- To measure: every `clone` of a type parameter asks `__inherited<T>`; and the interpreter's
-  rows of the benchmarks after this work.
 
 **P138. Generic associated types** (`crates/syntax`, `crates/sema`, `crates/mir`; L;
 [`types.md`](types.md#generic-associated-types)). `type Of<T>;` in a trait, over types and
