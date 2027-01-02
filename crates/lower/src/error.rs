@@ -1,8 +1,8 @@
 //! The error channel: an error written tagged, read back, and converted between sets.
 
-use moddil_layout::{ERROR_VALUE, Scalar};
+use moddil_layout::{ERROR_VALUE, Scalar, error_id};
 use moddil_mir::CompileError;
-use moddil_mir::Place;
+use moddil_mir::{Place, Site};
 use moddil_sema::Ty;
 
 use crate::{Cmp, Emit, Home, PlaceRef, Places, Val};
@@ -18,6 +18,14 @@ pub trait Errors<'a, 'db: 'a>: Emit<'a, 'db> {
         })
     }
 
+    /// The address of the table of the `Error` vtables of `set`, whose errors the runtime may
+    /// keep, and which a report of them then finds.
+    fn kept_errors(&mut self, set: &Ty) -> Result<Self::V, CompileError> {
+        let (file, span) = (self.cx().file, self.cx().span);
+        self.site(Site::Kept(file, span, set.clone()));
+        self.error_vtables(set)
+    }
+
     /// Writes the error `v` of type `ty` at `to`, tagged: a set as it is, a value after its
     /// type's id.
     fn write_error(&mut self, to: Self::V, v: Val<Self>, ty: &Ty) -> Result<(), CompileError> {
@@ -30,10 +38,7 @@ pub trait Errors<'a, 'db: 'a>: Emit<'a, 'db> {
             }
             return Ok(());
         }
-        let id = ty
-            .adt()
-            .ok_or_else(|| CompileError::unsupported(format!("an error of type `{ty}`")))?;
-        let tag = self.int(i64::from(id.raw()));
+        let tag = self.int(i64::from(error_id(self.items(), ty)));
         self.store(tag, to, 0);
         let at = self.offset(to, ERROR_VALUE);
         self.write(&PlaceRef::at(at, ty.clone()), v)
@@ -81,9 +86,8 @@ pub trait Errors<'a, 'db: 'a>: Emit<'a, 'db> {
         let id = self.load(Scalar::I64, at, 0);
         let mut n = self.int(i64::from(ERROR_VALUE));
         for m in ms {
-            let Some(a) = m.adt() else { continue };
             let size = self.layout(m)?.size;
-            let is = self.cmp_int(Cmp::Eq, id, i64::from(a.raw()));
+            let is = self.cmp_int(Cmp::Eq, id, i64::from(error_id(self.items(), m)));
             let k = self.int(i64::from(ERROR_VALUE + size));
             n = self.pick(is, k, n);
         }

@@ -1706,6 +1706,7 @@ impl Checker<'_> {
         self.finish_unit_convs();
         self.check_literals();
         self.check_type_bounds();
+        self.check_error_types();
         self.meet_needs();
         self.check_runtime_installs();
         self.settle_keeping();
@@ -1859,6 +1860,39 @@ impl Checker<'_> {
             }
             for (named, bound) in self.solver.unmet_type_bounds(&t) {
                 self.report(Code::E0402, range, format!("`{named}` needs `{bound}`"));
+            }
+        }
+    }
+
+    /// Each error set a call makes, of its errors or within the type it gives, holds errors: what
+    /// a type parameter of it stands for is known only here (E0508, `err.set.1`).
+    fn check_error_types(&mut self) {
+        let mut calls: Vec<(ExprId, &Callee)> =
+            self.out.calls.iter().map(|(e, c)| (*e, c)).collect();
+        calls.sort_by_key(|(e, _)| index(*e));
+        let mut found = Vec::new();
+        let mut seen = Vec::new();
+        for (e, callee) in calls {
+            let range = self.range(e);
+            let (Callee::Fn { func, args } | Callee::Trait { func, args }) = callee;
+            let fails = &self.fx.fns[*func].fails;
+            if fails.has_param() {
+                let fails = self.solver.deep(&fails.subst(args));
+                crate::collect::error_types(&fails.members(), range, &mut found);
+            }
+            self.items
+                .error_sets(&self.out.expr_types[index(e)], &mut seen, &mut |ms| {
+                    crate::collect::error_types(ms, range, &mut found);
+                });
+        }
+        for d in found {
+            // What a `?` or the call raises is reported as it is raised, if it is known by then.
+            let within = |a: TextRange, b: TextRange| b.start <= a.start && a.end <= b.end;
+            let told = |o: &Diagnostic| {
+                o.code == d.code && (within(o.range, d.range) || within(d.range, o.range))
+            };
+            if !self.out.diagnostics.iter().any(told) {
+                self.out.diagnostics.push(d);
             }
         }
     }

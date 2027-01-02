@@ -95,7 +95,7 @@ impl FnLowering<'_, '_, '_> {
                 if let Some(value) = value {
                     self.pass_error(&ty, value)?;
                 }
-                ty.adt().map(|adt| self.w.lit(Literal::U32(adt.raw())))
+                Some(self.w.lit(Literal::U32(self.l.types.error_id(&ty))))
             }
         };
         if let Some(which) = which {

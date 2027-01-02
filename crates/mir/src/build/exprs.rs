@@ -2637,20 +2637,24 @@ impl Builder<'_> {
             // The members of an error set that hold one: the error is one of them.
             Ty::Errors(members) => {
                 let set = self.solver.deep(&self.cfg.place_ty(items, &place));
-                if !matches!(set, Ty::Errors(_)) {
+                let Ty::Errors(own) = set else {
                     if let [only] = &members[..] {
                         self.kept_in(this, place, only, range, within);
                     }
                     return;
-                }
+                };
                 let join = self.cfg.new_block();
-                for (k, member) in members.iter().enumerate() {
-                    let Some(adt) = member.adt() else { continue };
+                for member in members.iter() {
                     if !member.any(&|t| matches!(t, Ty::Param(ParamId::SELF, _))) {
                         continue;
                     }
+                    // Here it is a member of the set with `Self` and the rest as they are here.
+                    let here = self.solver.deep(&member.subst(&this.targs));
+                    let Some(k) = own.iter().position(|m| *m == here) else {
+                        continue;
+                    };
                     let is = self.temp(Ty::Bool);
-                    self.cfg.assign(is, Rvalue::ErrorIs(place.clone(), adt));
+                    self.cfg.assign(is, Rvalue::ErrorIs(place.clone(), here));
                     let other = self.cfg.new_block();
                     self.cfg.branch(Operand::Copy(Place::local(is)), other);
                     self.kept_in(this, place.downcast(k.fit::<u32>()), member, range, within);

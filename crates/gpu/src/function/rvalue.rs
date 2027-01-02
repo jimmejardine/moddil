@@ -69,18 +69,19 @@ impl FnLowering<'_, '_, '_> {
             Rvalue::Holds(_) => {
                 return Err(CompileError::unsupported("a linear value in a kernel"));
             }
-            // Whether the error is of struct or enum `adt`: an error of several types says
+            // Whether the error is of type `of`: an error of several types says
             // which it is, and one type's is what it is.
-            Rvalue::ErrorIs(place, adt) => {
+            Rvalue::ErrorIs(place, of) => {
+                let of = self.l.types.plain(of);
                 let t = self.l.types.plain(&self.place_ty(place));
                 Some(match (&t, self.place(place)?) {
                     (Ty::Errors(_), Some((p, _))) => {
                         let which = self.w.member(p, ERROR_TYPE);
                         let which = self.w.load(which);
-                        let wanted = self.w.lit(Literal::U32(adt.raw()));
+                        let wanted = self.w.lit(Literal::U32(self.l.types.error_id(&of)));
                         self.w.bin(BinaryOperator::Equal, which, wanted)
                     }
-                    _ => self.w.lit(Literal::Bool(t.adt() == Some(*adt))),
+                    _ => self.w.lit(Literal::Bool(t == of)),
                 })
             }
             // A const's value (`comptime.static.1`): what its function gives, which a kernel
@@ -137,12 +138,7 @@ impl FnLowering<'_, '_, '_> {
                 let th = (self.l.types.ty(&to)?).ok_or("an error set with no value")?;
                 let which = match (&from, v) {
                     (Ty::Errors(_), Some(v)) => self.w.member(v, ERROR_TYPE),
-                    _ => {
-                        let adt = from.adt().ok_or_else(|| {
-                            CompileError::unsupported(format!("an error of type `{from}`"))
-                        })?;
-                        self.w.lit(Literal::U32(adt.raw()))
-                    }
+                    _ => self.w.lit(Literal::U32(self.l.types.error_id(&from))),
                 };
                 let mut parts = vec![which];
                 for m in members.iter() {

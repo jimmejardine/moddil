@@ -30,7 +30,7 @@ use moddil_backend::Asserted;
 use moddil_backend::show::{Memory, Show};
 use moddil_mir::Site;
 use moddil_mir::TrapClass;
-use moddil_sema::{AdtId, Database, Db, FileId, FnId, Item, Program, TestId};
+use moddil_sema::{Database, Db, FileId, FnId, Item, Program, TestId};
 use moddil_syntax::TextRange;
 
 use crate::compile::{Compiled, compile, compile_kept};
@@ -696,14 +696,8 @@ fn run_entry(c: &Compiled<'_>, host: &mut Host, k: usize, main: Option<&str>) ->
             record
                 .suppressed
                 .iter()
-                .map(|&(adt, at)| {
-                    moddil_backend::show_error(
-                        c.items,
-                        &mut show,
-                        &mem,
-                        AdtId::new(adt as usize),
-                        at as usize,
-                    )
+                .map(|&(id, at)| {
+                    moddil_backend::show_error(c.items, &c.sites, &mut show, &mem, id, at as usize)
                 })
                 .collect()
         };

@@ -689,6 +689,7 @@ impl Body {
                     | Rvalue::Widen(_, t)
                     | Rvalue::Repeat(_, t)
                     | Rvalue::ConstArg(t)
+                    | Rvalue::ErrorIs(_, t)
                     | Rvalue::Aggregate(AggregateKind::Closure(t), _) => f(t),
                     Rvalue::StaticRef(callee) => callee.args_mut().iter_mut().for_each(&mut *f),
                     _ => {}
@@ -965,7 +966,7 @@ pub enum Rvalue {
     /// Which variant an enum holds, as an `int` (the variant's index).
     Discriminant(Place),
     /// Whether the error at a place (of an error set) is a value of struct or enum `n`.
-    ErrorIs(Place, AdtId),
+    ErrorIs(Place, Ty),
     /// A borrow of a place: `&mut` if the flag is set.
     Ref(bool, Place),
     /// A borrow of a value of the given type (in terms of the body's type parameters) as a

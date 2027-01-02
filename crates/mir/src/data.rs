@@ -80,7 +80,7 @@ impl Mono<'_> {
         let members = errors.members();
         let mut words = vec![members.len() as u64];
         for m in &members {
-            words.extend([m.adt().map_or(u64::from(u32::MAX), |a| a.index() as u64), 0]);
+            words.extend([u64::from(moddil_layout::error_id(self.items(), m)), 0]);
         }
         let mut data = Data::words(&words, word);
         for (k, m) in members.into_iter().enumerate() {

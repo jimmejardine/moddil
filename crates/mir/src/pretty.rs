@@ -73,7 +73,7 @@ impl fmt::Display for Rvalue {
                 }
             }
             Rvalue::Discriminant(p) => write!(f, "discriminant({p:?})"),
-            Rvalue::ErrorIs(p, a) => write!(f, "error_is({p:?}, #{a})"),
+            Rvalue::ErrorIs(p, t) => write!(f, "error_is({p:?}, {t})"),
             Rvalue::Ref(true, p) => write!(f, "&mut {p:?}"),
             Rvalue::Ref(false, p) => write!(f, "&{p:?}"),
             Rvalue::Repeat(a, n) => write!(f, "[{a:?}; {n:?}]"),

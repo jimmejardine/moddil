@@ -399,6 +399,36 @@ impl ItemTree {
             })
     }
 
+    /// Gives `f` the members of each error set in `ty`, and in the types of the fields of what it
+    /// names with type arguments (`Kept<E>`, whose `error` is an `E | B`), but those within `seen`.
+    pub(crate) fn error_sets(&self, ty: &Ty, seen: &mut Vec<Ty>, f: &mut dyn FnMut(&[Ty])) {
+        // A type that holds itself with ever more arguments goes no further than this.
+        const TYPES: usize = 1000;
+        let set = |t: &Ty| matches!(t, Ty::Errors(_)) && t.has_param();
+        let in_fields = (self.adts.iter().flat_map(|a| &a.variants))
+            .any(|v| v.fields.iter().any(|f| f.ty.any(&set)));
+        let mut todo = vec![ty.clone()];
+        while let Some(t) = todo.pop() {
+            if seen.contains(&t) || seen.len() >= TYPES {
+                continue;
+            }
+            match &t {
+                Ty::Errors(ms) => f(ms),
+                Ty::Adt(a, _, args) if in_fields && !args.is_empty() => {
+                    for v in 0..self.adts[*a].variants.len() {
+                        todo.extend(self.field_types(&t, v.fit::<u32>()));
+                    }
+                }
+                _ => {}
+            }
+            let _ = t.map(&mut |x| {
+                todo.push(x.clone());
+                x.clone()
+            });
+            seen.push(t);
+        }
+    }
+
     /// Trait `t` and its supertraits, transitively, each once.
     pub fn supertraits_of(&self, t: TraitId) -> Vec<TraitId> {
         let mut out = vec![t];

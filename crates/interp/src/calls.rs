@@ -130,13 +130,9 @@ pub(crate) fn plan(
         // an error set has no impl of its own, but each of its members has
         // (`expr.closure.fails.2`).
         Call::ErrorSet(members) => {
-            let Value::Adt { adt, .. } = stack.deref(&values[0]) else {
-                unreachable!("an error is a struct or enum")
-            };
-            let (_, of) = members
-                .iter()
-                .find(|(m, _)| m.adt() == Some(adt))
-                .expect("the error is one of its set");
+            let error = stack.deref(&values[0]);
+            let k = error.member(mono.items(), members.iter().map(|(m, _)| m));
+            let (_, of) = &members[k.expect("the error is one of its set")];
             plan(of, values, stack, mono)
         }
         // A borrow compares as what it points to (`trait.borrow.eq.1`): the method of the type

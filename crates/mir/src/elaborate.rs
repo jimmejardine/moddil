@@ -38,7 +38,7 @@
 use moddil_cast::Fit;
 use std::collections::HashMap;
 
-use moddil_sema::{AdtId, ItemTree, Ty};
+use moddil_sema::{ItemTree, Ty};
 use moddil_syntax::TextRange;
 
 use crate::{
@@ -92,8 +92,8 @@ enum Shape {
     Fields(u32),
     /// An enum, of so many variants.
     Variants(u32),
-    /// An error set: for each member, the struct or enum it is, if it is one.
-    Errors(Vec<Option<AdtId>>),
+    /// An error set, of these members.
+    Errors(Vec<Ty>),
     /// As a whole.
     Whole,
 }
@@ -115,7 +115,7 @@ enum Plan {
     Variants(Place, Vec<(u32, Plan)>, Box<Plan>),
     /// By the member the error set at the place holds: the plan of a member (a struct or
     /// enum, by its number), or the last for the others.
-    Members(Place, Vec<(AdtId, Plan)>, Box<Plan>),
+    Members(Place, Vec<(Ty, Plan)>, Box<Plan>),
 }
 
 impl Plan {
@@ -712,14 +712,11 @@ impl Pass<'_> {
                 Shape::Errors(members) => {
                     let mut plan = Plan::Drop(place.clone(), false);
                     let mut arms = Vec::new();
-                    for (k, adt) in members.into_iter().enumerate() {
-                        let Some(adt) = adt else {
-                            continue;
-                        };
+                    for (k, member) in members.into_iter().enumerate() {
                         let down = place.downcast(k.fit::<u32>());
                         let id = self.exact(&down);
                         if self.within(&down).into_iter().any(|p| Some(p) != id) {
-                            arms.push((adt, self.path(body, &down, false, st)));
+                            arms.push((member, self.path(body, &down, false, st)));
                             continue;
                         }
                         let Some(id) = id else {
@@ -782,7 +779,7 @@ impl Pass<'_> {
                     )
                 }
             }
-            Ty::Errors(ms) => Shape::Errors(ms.iter().map(|m| m.adt()).collect()),
+            Ty::Errors(ms) => Shape::Errors(ms.to_vec()),
             _ => Shape::Whole,
         }
     }
@@ -1081,11 +1078,11 @@ impl Pass<'_> {
                 self.emit(*rest, next, out, after);
             }
             Plan::Members(place, arms, rest) => {
-                for (adt, plan) in arms {
+                for (member, plan) in arms {
                     let is = out.temp(Ty::Bool);
                     out.push(Statement::Assign(
                         Place::local(is),
-                        Rvalue::ErrorIs(place.clone(), adt),
+                        Rvalue::ErrorIs(place.clone(), member),
                     ));
                     self.arm(is, plan, next, out, after);
                 }

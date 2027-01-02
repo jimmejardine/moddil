@@ -1,27 +1,31 @@
 //! How a run that ended otherwise than by returning is reported, from the sites of its code.
 
 use moddil_mir::{CompileError, Site, TrapClass};
-use moddil_sema::{AdtId, FileId, ItemTree, Ty};
+use moddil_sema::{FileId, ItemTree, Ty};
 use moddil_syntax::TextRange;
 
 use crate::show::{Memory, Show};
 use crate::{Native, TraceStep};
 
-/// The error of type `adt` (its id) whose value is at `at` in `mem`, shown as Moddil source: a
-/// suppressed error's (`err.suppressed.1`).
+/// The error of id `id` whose value is at `at` in `mem`, shown as Moddil source: a suppressed
+/// error's (`err.suppressed.1`), of one of the sets `sites` has.
 pub fn show_error(
     items: &ItemTree,
+    sites: &[Site],
     show: &mut Show<'_>,
     mem: &dyn Memory,
-    adt: AdtId,
+    id: u32,
     at: usize,
 ) -> String {
-    let Some(def) = items.adts.get(adt) else {
-        return "an error".to_string();
-    };
-    let n = def.generics.params.len();
-    let ty = def.ty_with(adt, vec![Ty::Error; n]);
-    show.render(mem, &ty, at as u64)
+    let sets = sites.iter().filter_map(|s| match s {
+        Site::Kept(_, _, set) => Some(set.members()),
+        _ => None,
+    });
+    let of = |t: &Ty| moddil_layout::error_id(items, t) == id;
+    match sets.flatten().find(of) {
+        Some(ty) => show.render(mem, &ty, at as u64),
+        None => "an error".to_string(),
+    }
 }
 
 /// The steps of an error's trace (`err.trace.1`), from the sites the runtime recorded.
@@ -59,7 +63,11 @@ pub fn reported(sites: &[Site], t: &moddil_rt::Trapped) -> Native {
         let (class, file, range, reason) = match site {
             Site::Trap(class, file, range, reason) => (*class, *file, *range, reason.clone()),
             Site::Call(file, range, _) => (TrapClass::StackOverflow, *file, *range, None),
-            Site::Observe(..) | Site::Fail(..) | Site::Trace(..) | Site::Part(..) => {
+            Site::Observe(..)
+            | Site::Fail(..)
+            | Site::Trace(..)
+            | Site::Part(..)
+            | Site::Kept(..) => {
                 return Native::Unsupported(CompileError::internal("a trap at an observation"));
             }
         };

@@ -248,7 +248,7 @@ impl Kept {
     }
 
     /// Its type's id.
-    pub(crate) fn adt(&self) -> u32 {
+    pub(crate) fn id(&self) -> u32 {
         // SAFETY: a tagged error starts with its type's id, a 64-bit word.
         unsafe { std::ptr::read_unaligned(self.data.cast::<u64>()).low::<u32>() }
     }
@@ -264,12 +264,12 @@ impl Kept {
         if self.table.is_null() {
             return 0;
         }
-        let adt = self.adt() as usize;
+        let id = self.id() as usize;
         // SAFETY: the table is static data, as described on `table`.
         unsafe {
             let n = *self.table;
             (0..n)
-                .find(|k| *self.table.add(1 + 2 * k) == adt)
+                .find(|k| *self.table.add(1 + 2 * k) == id)
                 .map_or(0, |k| *self.table.add(2 + 2 * k))
         }
     }

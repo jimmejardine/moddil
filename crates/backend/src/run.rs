@@ -5,7 +5,7 @@
 
 use moddil_cast::Fit;
 use moddil_mir::{CompileError, Site};
-use moddil_sema::{AdtId, Ty};
+use moddil_sema::Ty;
 use std::sync::{Mutex, PoisonError};
 
 use crate::show::{Memory, Show};
@@ -213,12 +213,13 @@ impl Loaded<'_> {
                         let suppressed: Vec<String> = record
                             .suppressed
                             .iter()
-                            .map(|&(adt, at)| {
+                            .map(|&(id, at)| {
                                 crate::report::show_error(
                                     items,
+                                    self.sites,
                                     &mut seen.show,
                                     &RawMemory,
-                                    AdtId::new(adt as usize),
+                                    id,
                                     at,
                                 )
                             })

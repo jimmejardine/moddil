@@ -364,13 +364,13 @@ impl Builder<'_> {
             let mut matched = place.clone();
             if let Some(adt) = tested
                 && let Ty::Errors(members) = &set
+                && let Some(k) = members.iter().position(|m| m.adt() == Some(adt))
             {
                 let is = self.temp(Ty::Bool);
-                self.cfg.assign(is, Rvalue::ErrorIs(place.clone(), adt));
+                self.cfg
+                    .assign(is, Rvalue::ErrorIs(place.clone(), members[k].clone()));
                 self.cfg.branch(Operand::Copy(Place::local(is)), next);
-                if let Some(k) = members.iter().position(|m| m.adt() == Some(adt)) {
-                    matched = place.downcast(k.fit::<u32>());
-                }
+                matched = place.downcast(k.fit::<u32>());
             }
             let moved = self.match_pat(arm.pat, &matched, next);
             if let Some(g) = arm.guard {

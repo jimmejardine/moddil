@@ -51,6 +51,10 @@ impl Checker<'_> {
         self.fx_read.push(func);
         let fails = self.fx.fns[func].fails.subst(args);
         let mut fails = self.solver.deep(&fails);
+        // An error that is a literal nothing has given a type is of the one it has by itself.
+        for m in fails.members() {
+            self.solver.table.default_literal(&m);
+        }
         // Only an isolated scope's call can fail with `Trapped` (`task.isolate.1`).
         if self.not_isolated(e, func) {
             let trapped = self.items.lang(LangType::Trapped);

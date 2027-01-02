@@ -137,6 +137,11 @@ impl<'a> Types<'a> {
             .ok_or_else(|| CompileError::unsupported("a `WideInt` with no value"))
     }
 
+    /// What says in a kernel that an error is of type `ty`.
+    pub(crate) fn error_id(&self, ty: &Ty) -> u32 {
+        moddil_layout::error_id(self.items, ty)
+    }
+
     /// `t` with refinements as their bases and borrows as what they borrow: how a kernel holds a
     /// value of it.
     pub(crate) fn plain(&self, t: &Ty) -> Ty {

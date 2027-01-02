@@ -6,7 +6,7 @@ use moddil_cast::Fit;
 use moddil_mir::CompileError;
 use std::rc::Rc;
 
-use moddil_layout::{ERROR_VALUE, Pass, Scalar, Shape, vtable, wide};
+use moddil_layout::{ERROR_VALUE, Pass, Scalar, Shape, error_id, vtable, wide};
 use moddil_mir::{BlockId, Builtin, Call, ConvertOp, Helper, Operand, Place, TrapClass};
 use moddil_rt::unwind::ABORT;
 use moddil_sema::{Callee, FnId, Ty};
@@ -456,7 +456,6 @@ pub trait Calls<'a, 'db: 'a>: Emit<'a, 'db> {
         let payload = self.offset(base, ERROR_VALUE);
         let join = self.new_block();
         for (m, what) in members {
-            let Some(adt) = m.adt() else { continue };
             let instance = match &**what {
                 Call::Direct(instance, _) => instance,
                 Call::Missing { method, ty } => return Err(self.missing(*method, ty)),
@@ -473,7 +472,7 @@ pub trait Calls<'a, 'db: 'a>: Emit<'a, 'db> {
                 }
             };
             let (yes, no) = (self.new_block(), self.new_block());
-            let is = self.cmp_int(Cmp::Eq, id, i64::from(adt.raw()));
+            let is = self.cmp_int(Cmp::Eq, id, i64::from(error_id(self.items(), m)));
             self.branch(is, yes, no);
             self.begin(yes);
             let f = self.declare(instance)?;
@@ -485,7 +484,17 @@ pub trait Calls<'a, 'db: 'a>: Emit<'a, 'db> {
             let params = Self::params(&f);
             let mut vals = self.pass_value(me, &params[0])?;
             vals.extend(self.arguments(&args[1..], &params[1..])?);
-            self.emit_call_catching(Run::Direct(f), vals, Some(d), range, catch.clone())?;
+            // The member it gives back (`clone`) is one of the set.
+            let ret = Self::result(&f).clone();
+            if matches!(d.ty, Ty::Errors(_)) && ret != d.ty {
+                let l = self.layout(&ret)?;
+                let given = PlaceRef::at(self.slot(&l), ret.clone());
+                self.emit_call_catching(Run::Direct(f), vals, Some(&given), range, catch.clone())?;
+                let v = self.read(&given)?;
+                self.convert_error(v, &ret, d)?;
+            } else {
+                self.emit_call_catching(Run::Direct(f), vals, Some(d), range, catch.clone())?;
+            }
             self.jump(join);
             self.begin(no);
         }

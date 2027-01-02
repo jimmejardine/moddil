@@ -187,7 +187,7 @@ pub trait Tasks<'a, 'db: 'a>: Emit<'a, 'db> {
                 t @ Ty::Errors(_) => t,
                 t => Ty::Errors(Arc::from([t])),
             };
-            (room, self.drop_fn(&set)?, self.error_vtables(&set)?)
+            (room, self.drop_fn(&set)?, self.kept_errors(&set)?)
         };
         // `moddil_rt::TaskSpec`: the code and the captures, words; the size, alignment, argument
         // and room for the result and the error, 64 bits each; the drop glues and the vtables, a
@@ -233,7 +233,7 @@ pub trait Tasks<'a, 'db: 'a>: Emit<'a, 'db> {
         let from_str =
             (Helper::StringFromStr.func(self.items())).ok_or("the prelude's `String::from_str`")?;
         let f = self.declare_fn(from_str, &[])?;
-        let tag = self.int(trapped.adt().map_or(0, |a| i64::from(a.raw())));
+        let tag = self.int(i64::from(moddil_layout::error_id(self.items(), &trapped)));
         self.store(tag, buf, 0);
         let span = self.cx().span;
         for (which, (off, ty)) in fs.iter().enumerate() {

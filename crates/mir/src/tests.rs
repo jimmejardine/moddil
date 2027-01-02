@@ -136,7 +136,9 @@ fn an_instance_views_an_error_set_as_the_member_its_item_does() {
         let statements = || body.blocks.iter().flat_map(|b| &b.statements);
         let set = statements()
             .find_map(|s| match s {
-                Statement::Assign(_, Rvalue::ErrorIs(p, adt)) if *adt == denied => Some(p.clone()),
+                Statement::Assign(_, Rvalue::ErrorIs(p, t)) if t.adt() == Some(denied) => {
+                    Some(p.clone())
+                }
                 _ => None,
             })
             .expect("the test of the member");
@@ -211,7 +213,7 @@ fn a_member_with_a_part_moved_out_is_dropped_by_its_parts() {
     let tested = (body.blocks.iter().filter(|b| !b.cleanup))
         .flat_map(|b| &b.statements)
         .filter(
-            |s| matches!(s, Statement::Assign(_, Rvalue::ErrorIs(p, a)) if *p == e && *a == denied),
+            |s| matches!(s, Statement::Assign(_, Rvalue::ErrorIs(p, t)) if *p == e && t.adt() == Some(denied)),
         )
         .count();
     // The pattern's test, and the drop's.

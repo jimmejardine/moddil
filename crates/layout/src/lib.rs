@@ -1,6 +1,6 @@
 #![doc = include_str!("../README.md")]
 
-use moddil_cast::Fit;
+use moddil_cast::{Fit, Low};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -37,6 +37,31 @@ pub mod wide {
 
 /// Where an error's value is in the error channel and in an error set: after its id, a word.
 pub const ERROR_VALUE: u32 = 8;
+
+/// What says that an error is of type `ty`: its id, before its value. It is of the whole type, as
+/// an error may be of any (`fail(e)`, `e` of a type parameter), and two instances of one struct
+/// are two. A refinement's is its base's, as what a trait's function of the base fails with is the
+/// refinement's as it is (`refine.base.2`). [`Layouts::of`] refuses a set two of whose members
+/// have one id.
+pub fn error_id(items: &ItemTree, ty: &Ty) -> u32 {
+    use std::hash::{Hash, Hasher};
+    /// FNV-1a: the same in every compiler, where the standard library's may change.
+    struct Fnv(u64);
+    impl Hasher for Fnv {
+        fn write(&mut self, bytes: &[u8]) {
+            for b in bytes {
+                self.0 = (self.0 ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+        fn finish(&self) -> u64 {
+            self.0
+        }
+    }
+    let mut h = Fnv(0xcbf2_9ce4_8422_2325);
+    items.bare(ty).hash(&mut h);
+    let h = h.finish();
+    (h ^ (h >> 32)).low::<u32>()
+}
 
 /// The slot of a static whose value is computed when it is first used (a const that static
 /// data cannot hold as compiled, `comptime.static.1`).
@@ -318,6 +343,11 @@ impl<'a> Layouts<'a> {
             // at `ERROR_VALUE` all the same, there and here.
             Ty::Errors(ms) => {
                 let mut size = 0;
+                let ids: std::collections::HashSet<u32> =
+                    ms.iter().map(|m| error_id(self.items, m)).collect();
+                if ids.len() < ms.len() {
+                    return Err("an error set two of whose members have one id".to_string());
+                }
                 for m in ms.iter() {
                     size = size.max(self.of(m)?.size);
                 }

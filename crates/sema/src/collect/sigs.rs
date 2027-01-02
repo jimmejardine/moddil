@@ -1291,6 +1291,17 @@ pub(crate) fn error_type(ty: &Ty, at: TextRange, others: &[Ty], ds: &mut Vec<Dia
     }
 }
 
+/// E0508 at `at` for each of `members`, an error set's, that [`error_type`] refuses.
+pub(crate) fn error_types(members: &[Ty], at: TextRange, ds: &mut Vec<Diagnostic>) {
+    let mut before = Vec::new();
+    for m in members {
+        // What is not known is reported as that.
+        if !m.has_error() && !m.has_infer() && error_type(m, at, &before, ds) {
+            before.push(m.clone());
+        }
+    }
+}
+
 /// The parameters a returned borrow may come from (`memory.md`: Returning borrows): those a `from`
 /// clause names, which must be borrowed parameters, or else every borrowed parameter. With none,
 /// it may return only static data (`memory.md`: Borrows of static data).

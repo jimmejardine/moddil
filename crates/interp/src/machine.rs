@@ -1215,8 +1215,16 @@ impl<'a> Machine<'a> {
             }
             // The tag, and the lengths below, read in place: copying the value to read them
             // would make each index of a `Vec` cost its length.
-            Rvalue::ErrorIs(p, a) => {
-                Value::Bool(self.stack.tag_of(p).is_some_and(|(adt, _)| adt == *a))
+            Rvalue::ErrorIs(p, of) => {
+                let items = self.dispatch.items();
+                let of = self.concrete(of);
+                Value::Bool(match self.concrete(&self.stack.body().place_ty(items, p)) {
+                    Ty::Errors(members) => {
+                        let k = self.stack.read(p).member(items, members.iter());
+                        k.is_some_and(|k| members[k] == of)
+                    }
+                    one => one == of,
+                })
             }
             Rvalue::Discriminant(p) => match self.stack.tag_of(p) {
                 Some((_, variant)) => Value::Int(i64::from(variant)),

@@ -802,11 +802,10 @@ impl<'a, 'db> Glue<'a, 'db> {
     fn members(&mut self, me: &Place, members: &[Ty]) {
         let mut done = Vec::new();
         for (k, m) in members.iter().enumerate() {
-            let Some(adt) = m.adt() else { continue };
             if !self.needs(m) {
                 continue;
             }
-            let is = self.value(Ty::Bool, Rvalue::ErrorIs(me.clone(), adt));
+            let is = self.value(Ty::Bool, Rvalue::ErrorIs(me.clone(), m.clone()));
             let no = self.arm(is);
             self.part(me.downcast(k.fit::<u32>()), m);
             done.push(self.cur);

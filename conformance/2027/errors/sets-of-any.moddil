@@ -1,0 +1,53 @@
+// covers: err.fail.1, err.set.1, err.set.2, expr.closure.fails.2
+
+// What a type parameter of an error set stands for is an error where a call says so; within a
+// body that only its own code sees, it may be of any type.
+
+#[derive(Debug, Clone)]
+struct Low {
+    n: int,
+}
+
+#[derive(Debug, Clone)]
+struct Named {
+    name: String,
+}
+
+type Pos = int where self > 0;
+
+fn fails<E>(e: E) -> int with fail(E | Low) {
+    fail(e)
+}
+
+fn one<E>(e: E) with fail(E) {
+    fail(e);
+}
+
+fn held<E>(e: E) -> Option<E | Low> {
+    return Some(e);
+}
+
+fn text() -> int {
+    try { fails("no")? } catch {  //~ E0508
+        _ => 1,
+    }
+}
+
+fn number() -> bool {
+    let r = try { one(5)? };  //~ E0508
+    r.is_err()
+}
+
+fn refined(p: Pos) -> bool {
+    let r = try { one(p)? };  //~ E0508
+    r.is_err()
+}
+
+fn within() -> bool {
+    held("no").is_some()  //~ E0508
+}
+
+fn a_struct() -> int {
+    let r = try { fails(Named { name: "a".to_string() })? };
+    if r.is_err() && held(Low { n: 2 }).is_some() { 1 } else { 0 }
+}

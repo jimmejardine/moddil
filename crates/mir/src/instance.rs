@@ -542,11 +542,10 @@ impl<'db> Mono<'db> {
                     let here = self.concrete(&member, targs);
                     match &is {
                         Ty::Errors(members) => {
-                            let Some(at) = members
-                                .iter()
-                                .position(|t| *t == here)
-                                .or_else(|| members.iter().position(|t| t.adt() == here.adt()))
-                            else {
+                            let Some(at) = members.iter().position(|t| *t == here).or_else(|| {
+                                let adt = here.adt()?;
+                                members.iter().position(|t| t.adt() == Some(adt))
+                            }) else {
                                 return;
                             };
                             place.projection[k] = Projection::Downcast(at.fit::<u32>());

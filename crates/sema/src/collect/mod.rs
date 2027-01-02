@@ -44,7 +44,7 @@ mod templates;
 
 pub(crate) use tags::wrapper_names;
 
-pub(crate) use sigs::{error_type, param_names, sources};
+pub(crate) use sigs::{error_type, error_types, param_names, sources};
 mod traits;
 pub(crate) mod units;
 

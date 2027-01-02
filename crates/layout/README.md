@@ -39,6 +39,7 @@ a `Scalar` into its own type at its edge.
 
 - `Layouts` gives each type's `Layout` for a target whose pointers are a word of 8 bytes
   (`NATIVE_WORD`) or 4 (`WASM32_WORD`).
+- `error_id` is what says, before an error's value, which type it is of.
 - `Pass` (`pass_of`) is how a value crosses a call between Moddil functions.
 - `c_abi` is how C passes a struct by value, on each target there are rules for.
 - `TargetSpec` (`target`) describes what a build is for: its triple, processor, word, C

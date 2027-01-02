@@ -1623,7 +1623,7 @@ impl Collector<'_, '_> {
             name: "Error".into(),
             args: std::sync::Arc::from([]),
         };
-        for m in members.iter().filter(|m| m.adt().is_some()) {
+        for m in &members {
             if matches!(
                 Solver::new(items, &[]).implements(m, &tr),
                 moddil_sema::Answer::Yes(_)

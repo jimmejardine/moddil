@@ -1,0 +1,59 @@
+// covers: err.fail.1, err.set.2, expr.closure.fails.2
+
+#[derive(Debug, Clone)]
+struct Low {
+    n: int,
+}
+
+#[derive(Debug, Clone)]
+struct Named {
+    name: String,
+    of: Rc<int>,
+}
+
+fn copied<E: Clone>(e: &Option<E>) -> Option<E> {
+    match e {
+        Some(e) => Some(e.clone()),
+        None    => None,
+    }
+}
+
+test "a set is cloned as the member it holds" {
+    let k = 1.to_rc();
+    let a: Option<Low | Named> = Some(Named { name: "a name past inline".to_string(), of: k.share() });
+    let b = copied(&a);
+    Rc::strong_count(&k)  // => 3
+    ;
+    fmt"{b:?}"  // => "Some(Named { name: \"a name past inline\", of: 1 })"
+}
+
+test "and its smaller member" {
+    let a: Option<Low | Named> = Some(Low { n: 7 });
+    let b = copied(&a);
+    fmt"{b:?}"  // => "Some(Low { n: 7 })"
+}
+
+// A body whose own code alone sees its errors has them of any type its parameter is.
+type Pos = int where self > 0;
+
+fn raised<E>(e: E) -> int with fail(E | Low) {
+    fail(e)
+}
+
+fn shown<E: Debug>(e: E) -> String {
+    let r = try { raised(e)? };
+    fmt"{r:?}"
+}
+
+test "an error of any type within a generic body" {
+    let p: Pos = 3;
+    (shown(p), shown(Low { n: 1 }))  // => ("Err(3)", "Err(Low { n: 1 })")
+    ;
+    (shown("no"), shown(2.5))  // => ("Err(\"no\")", "Err(2.5)")
+}
+
+test "and one that is dropped" {
+    let k = 1.to_rc();
+    let s = shown((k.share(), "held".to_string()));
+    (s, Rc::strong_count(&k))  // => ("Err((1, \"held\"))", 1)
+}

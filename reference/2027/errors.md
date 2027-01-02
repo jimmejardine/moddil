@@ -27,7 +27,9 @@ struct or enum (E0508), or of an error set (**err.set.1**), which `fail(e)` fail
 `-> T with fail(A | B)`, each a struct or enum, at most one instance of a generic one (E0508):
 also where a call makes the set, of a generic function's (`fail(F::Fails | Wrapper<T>)`, given
 an `F` that fails with another `Wrapper`), of an adapter's `Fails`, or of errors inferred,
-which is an error at that call. A
+which is an error at that call; and where what a type parameter of the set stands for there is no
+struct or enum (`fail(E | Low)`, or a result `Option<E | Low>`, given a `&str`). What a generic
+function raises and handles within its own body may be of any type. A
 private or `pub(mod)` function's errors are inferred: those it lists, and those that reach the end of
 its body ([Effects](effects.md)). A function whose errors are written out (a `pub` function, `main`, a
 trait's method or an impl's, and every function of the prelude, which a program names as it does

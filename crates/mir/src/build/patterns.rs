@@ -174,13 +174,14 @@ impl Builder<'_> {
             else {
                 unreachable!("a checked member's pattern")
             };
-            let is = self.temp(Ty::Bool);
-            self.cfg.assign(is, Rvalue::ErrorIs(place.clone(), adt));
-            self.cfg.branch(Operand::Copy(Place::local(is)), fail);
             let k = members
                 .iter()
                 .position(|m| m.adt() == Some(adt))
                 .unwrap_or(0);
+            let is = self.temp(Ty::Bool);
+            self.cfg
+                .assign(is, Rvalue::ErrorIs(place.clone(), members[k].clone()));
+            self.cfg.branch(Operand::Copy(Place::local(is)), fail);
             let member = place.downcast(k.fit::<u32>());
             match self.hir.pats[pat].kind {
                 PatKind::OfType { pat: inner, .. } => self.test_pat(inner, &member, fail),

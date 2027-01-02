@@ -7,7 +7,7 @@
 use moddil_cast::{Fit, Low};
 use std::collections::HashMap;
 
-use moddil_sema::{AdtId, ItemTree, LangType, Shape as VariantShape, Ty};
+use moddil_sema::{ItemTree, LangType, Shape as VariantShape, Ty};
 pub use moddil_show::Memory;
 use moddil_show::{Fields, Node, Pointee, Types, Variant};
 
@@ -165,7 +165,7 @@ impl<'a> Show<'a> {
                 value: moddil_layout::ERROR_VALUE,
                 members: ms
                     .iter()
-                    .filter_map(|t| Some((t.adt()?.raw(), self.describe(t))))
+                    .map(|t| (moddil_layout::error_id(self.items, t), self.describe(t)))
                     .collect(),
             },
             Ty::Buf(elem) => Node::Buf {
@@ -252,7 +252,7 @@ impl<'a> Show<'a> {
         let id = mem.bits(p, 8).low::<u32>();
         match errors
             .iter()
-            .find(|t| t.adt().map(AdtId::raw) == Some(id))
+            .find(|t| moddil_layout::error_id(self.items, t) == id)
             .cloned()
         {
             Some(t) => self.render(mem, &t, p + u64::from(moddil_layout::ERROR_VALUE)),

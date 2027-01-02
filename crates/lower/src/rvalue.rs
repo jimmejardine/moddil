@@ -58,16 +58,20 @@ pub trait Assigns<'a, 'db: 'a>: Emit<'a, 'db> {
                 let target = self.place(p)?;
                 self.borrow(&target, &dest.ty)?
             }
-            // Whether the error is of struct or enum `n`: its id, or its type.
+            // Whether the error is of type `n`: its id, or its type.
             Rvalue::ErrorIs(p, n) => {
                 let target = self.place(p)?;
                 Val::Scalar(if let Ty::Errors(_) = target.ty {
                     let a = self.addr_of(&target)?;
                     let id = self.load(Scalar::I64, a, 0);
-                    let is = self.cmp_int(Cmp::Eq, id, i64::from(n.raw()));
+                    let is = self.cmp_int(
+                        Cmp::Eq,
+                        id,
+                        i64::from(moddil_layout::error_id(self.items(), n)),
+                    );
                     self.boolean(is)
                 } else {
-                    self.byte(u8::from(target.ty.adt() == Some(*n)))
+                    self.byte(u8::from(target.ty == *n))
                 })
             }
             Rvalue::FnPtr(f) => Val::Scalar(self.fn_pointer(*f)?),

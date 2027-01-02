@@ -902,7 +902,7 @@ impl ItemTree {
     }
 
     /// `ty` with each refinement and quantity in it as its base.
-    fn bare(&self, ty: &Ty) -> Ty {
+    pub fn bare(&self, ty: &Ty) -> Ty {
         match ty {
             Ty::Refined(..) => self.bare(&self.base(ty)),
             Ty::Quantity(t, _) => self.bare(t),

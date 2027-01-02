@@ -700,7 +700,7 @@ pub fn take() -> Record {
     let suppressed = t
         .suppressed
         .iter()
-        .map(|k| (k.adt(), k.value() as usize))
+        .map(|k| (k.id(), k.value() as usize))
         .collect();
     let kept = std::mem::take(&mut t.suppressed);
     let old = run::REPORTED.with(|r| std::mem::replace(&mut *r.borrow_mut(), kept));

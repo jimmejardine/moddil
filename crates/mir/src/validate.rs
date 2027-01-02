@@ -1071,13 +1071,13 @@ impl Validator<'_> {
                 self.place(p);
                 Some(Ty::Int)
             }
-            Rvalue::ErrorIs(p, adt) => {
-                self.place(p);
-                let n = self.items.adts.len();
-                if adt.index() >= n {
+            Rvalue::ErrorIs(p, t) => {
+                if let Some(Ty::Errors(members)) = self.place(p)
+                    && !members.contains(t)
+                {
                     self.fail(
                         Rule::OperandType,
-                        format!("`error_is` of #{adt}, of {n} structs and enums"),
+                        format!("`error_is` of `{t}`, no member of the set"),
                     );
                 }
                 Some(Ty::Bool)

@@ -50,29 +50,18 @@ past 98,304 entries takes 30 s, and the next such insert as long or longer; 80,0
 2 s in all. The time grows much faster than the number freed. Not profiled: the system allocator
 is given them back first to last, the empty ones too, and no other OS was tried.
 
-**P199. A call may put what is no error in a set** (`crates/sema`; S). Given
-`fn g<E>(e: E) -> int with fail(E | Low)`, whose body is `fail(e)`, the call `g("no")` passes the
-checks: `moddil run` then stops at I0001 ("an error of type `&str` is not supported yet"), and the
-interpreter runs it. `err.set.1` makes it E0508 at the call, as it is for a second instance of a
-generic error. So too for a set in a signature's types (`Option<E | Low>`). `error_type` in
-`collect/sigs.rs` lets a type parameter by, and nothing asks again once it is known.
-
 **P205. What a supertrait fixes of an associated type is left out** (`crates/sema`
 `collect/traits.rs`; S). `trait Tr: Source<Out = Vec<int>> {}` is accepted and is `trait Tr:
 Source {}`: an impl for a type whose `Out` is `int` is no error, and a `T: Tr`'s `T::Out` is not
 known to be `Vec<int>`. `trait_header` keeps the `TraitRef` of each bound and not its `assoc`.
 
-**P206. An error set is not cloned natively** (`crates/lower` `call.rs`; S). `fn f<E: Clone>(a:
-Option<E>) -> Option<E>` of an `Option<A | B>` runs in the interpreter, and natively is "native
-code cannot compile a trap without a site": `error_set_call` gives the member's method the place of
-the set for its result, where a member is written beside its id.
-
-**P209. A refined error type is not supported in an error set** (`crates/lower` `error.rs`,
-`call.rs`, `crates/mir` `collect.rs`, `crates/interp` `calls.rs`; S). Given `fn fl<E>(e: E) with
-fail(E) { fail(e); }` and `fn f<E: Debug>(e: E) -> bool { let r = try { fl(e)? }; r.is_err() }`,
-`f(p)` of a `p: Pos` (`type Pos = int where self > 0;`) is I0001 natively and in WASM, and runs in
-the interpreter. A set's members are found by `adt()`, which a refinement has none of. To settle:
-a set of a type and its refinement, which would have one id. See P199 and P206.
+**P212. A generic body cannot hold an error set of a type and its refinement** (`crates/layout`
+`error_id`, `crates/interp` `value.rs`; S). Given `fn two<A, B>(a: A, b: B, k: bool) -> int with
+fail(A | B)`, a generic body that calls it and handles its errors, of a `Pos` (`type Pos = int
+where self > 0;`) and an `int`, is I0001 natively and in WASM ("an error set two of whose members
+have one id"), and the interpreter takes each error as the first of the two. A refinement's id is
+its base's, as what the base's functions fail with is the refinement's as it is (`refine.base.2`):
+where that is given, its id would have to be written again.
 
 ## Roadmap
 
@@ -404,11 +393,10 @@ the profiler L; [`toolchain.md`](toolchain.md))
 **P135. Refined values** (`crates/sema`, `crates/mir`; each M;
 [`correctness.md`: Refinement types](correctness.md); `refine.base.1` to `refine.base.3`,
 `refine.pure.1`, `ffi.refine.1`). Two independent reviews, of January 2027, attacked refined types
-and invariants with some 600 programs, and what they found is fixed, but for the bugs below. The
+and invariants with some 600 programs, and what they found is fixed. The
 second found no gap in where a predicate or an invariant is asked: its holes were in memory safety
 around them (`Alloc::free`, `Rc`, destructors that trap). The pass that removes checks still does
 not trust a refined place by its type. What is left, in this order:
-- **The bugs the second review and its fixes left**: P207 first, then P208 to P211, P199 and P206.
 - **A third review**, by one who wrote none of it, until one finds no hole. It attacks the newest
   changes first: an assignment whose old value's destructor traps, and what a `defer` reads
   (`expr.assign.2`, `stmt.defer.2`; `build/scopes.rs`, `crates/ownership` `borrowck/unwind.rs`), the

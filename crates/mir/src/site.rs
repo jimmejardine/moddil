@@ -30,15 +30,20 @@ pub enum Site {
     /// A part of a failed `assert`'s condition: where the `assert` is, as its [`Site::Trap`]
     /// says, where the part is, its type if it was evaluated, and whether it is the first part.
     Part((FileId, TextRange), TextRange, Option<Ty>, bool),
+    /// Where errors the runtime may keep are made (a suppressed one, a task's), and their set,
+    /// by which one of them is shown from its id (`err.suppressed.1`). The code never gives its
+    /// number.
+    Kept(FileId, TextRange, Ty),
 }
 
 /// The tables a built program reports a trap from, for `sites` in `files` (each one's path
 /// and text), exported under the names its entry reads them by: `moddil_site_count` (a
 /// `u64`); `moddil_sites`, eight `u32`s a site (its kind: 0 a check, 1 a call, 2 an
-/// observation or a part, 3 a `fail`, 4 a trace's step; of a call, whether it is tracked, and of
-/// a check, the length of what its reason adds to its class's text, which it follows; its
-/// class's text, or a trace's note, and its file's path, each an offset and a length in the
-/// strings; its line and column); and `moddil_strings`. Each is aligned to 8 and ends with a 0.
+/// observation, a part or kept errors, 3 a `fail`, 4 a trace's step; of a call, whether it is
+/// tracked, and of a check, the length of what its reason adds to its class's text, which it
+/// follows; its class's text, or a trace's note, and its file's path, each an offset and a length
+/// in the strings; its line and column); and `moddil_strings`. Each is aligned to 8 and ends with
+/// a 0.
 pub fn tables<R>(sites: &[Site], files: &[(String, String)]) -> [Data<R>; 3] {
     let mut strings: Vec<u8> = Vec::new();
     let mut intern = |s: &str| -> (u32, u32) {
@@ -57,9 +62,9 @@ pub fn tables<R>(sites: &[Site], files: &[(String, String)]) -> [Data<R>; 3] {
                 *file,
                 *range,
             ),
-            Site::Observe(file, range, _) | Site::Part((file, _), range, ..) => {
-                (2, false, String::new(), *file, *range)
-            }
+            Site::Observe(file, range, _)
+            | Site::Part((file, _), range, ..)
+            | Site::Kept(file, range, _) => (2, false, String::new(), *file, *range),
             Site::Fail(file, range) => (3, false, String::new(), *file, *range),
             // A trace's step: its note where a trap's class is.
             Site::Trace(file, range, note) => {

@@ -34,7 +34,7 @@ pub trait Steps<'a, 'db: 'a>: Emit<'a, 'db> {
                 let data = data.expect("an address");
                 self.write_error(data, v, &ty)?;
                 let glue = self.drop_fn(&set)?;
-                let table = self.error_vtables(&set)?;
+                let table = self.kept_errors(&set)?;
                 self.rt_call(RtFn::Suppressed, &[data, size, align, glue, table]);
             }
             Statement::Trace { step, range, note } => {

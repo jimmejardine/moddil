@@ -150,6 +150,54 @@ pub struct Pointer {
 }
 
 impl Value {
+    /// Which of `members`, an error set's, this is a value of: the first it can be, as a value
+    /// does not say which refinement of its type it is of. None once it is moved out.
+    pub(crate) fn member<'t>(
+        &self,
+        items: &ItemTree,
+        mut members: impl Iterator<Item = &'t Ty>,
+    ) -> Option<usize> {
+        if *self == Value::Empty {
+            return None;
+        }
+        members.position(|m| self.can_be(items, m))
+    }
+
+    /// Whether this can be a value of `ty`, as far as it says.
+    fn can_be(&self, items: &ItemTree, ty: &Ty) -> bool {
+        let all = |xs: &[Value], ts: &[Ty]| {
+            xs.len() == ts.len() && xs.iter().zip(ts).all(|(x, t)| x.can_be(items, t))
+        };
+        match (self, &items.plain(&ty.split_unit().0)) {
+            // Moved out of: what it was is not known.
+            (Value::Empty, _) => true,
+            (Value::Int(_), t) => *t == Ty::Int,
+            (Value::Num(n, _), t) => *t == Ty::Num(*n),
+            (Value::Bool(_), t) => *t == Ty::Bool,
+            (Value::Unit, t) => *t == Ty::Unit,
+            (Value::Char(_), t) => *t == Ty::Char,
+            (Value::Str(_), t) => matches!(t, Ty::Ref(_, s) if **s == Ty::Str),
+            (Value::Tuple(xs), Ty::Tuple(ts)) => all(xs, ts),
+            (Value::Array(xs), Ty::Array(t, _)) | (Value::Buf(_, xs), Ty::Buf(t)) => {
+                xs.first().is_none_or(|x| x.can_be(items, t))
+            }
+            (
+                Value::Adt {
+                    adt,
+                    variant,
+                    fields,
+                },
+                t @ Ty::Adt(a, ..),
+            ) => adt == a && all(fields, &items.field_types(t, *variant)),
+            (Value::Tuple(_) | Value::Array(_) | Value::Buf(..) | Value::Adt { .. }, _) => false,
+            (Value::Closure(_), t) => matches!(t, Ty::Closure(_) | Ty::Anon(_)),
+            (_, t) => !matches!(
+                t,
+                Ty::Int | Ty::Num(_) | Ty::Bool | Ty::Unit | Ty::Char | Ty::Tuple(_)
+            ),
+        }
+    }
+
     /// Whether dropping this runs nothing, whatever its type: it has no fields, elements or
     /// captures, and owns no `dyn` value (`Dispatch::drop_glue` gives no calls for it).
     pub(crate) fn holds_nothing_to_drop(&self) -> bool {
