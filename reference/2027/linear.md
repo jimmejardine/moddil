@@ -30,8 +30,9 @@ nothing for it to clean up. So `errdefer { txn.rollback(); }` before the work an
 after it consume the transaction on every path.
 
 **lin.forbid.1** A linear type cannot be `Copy` or `Clone`, which would make a second value to
-consume, nor implement `Drop`, whose destructor would end a value without consuming it; and a
-linear value cannot become a `Box<dyn Trait>`, which is dropped without its type being known
+consume, nor implement `Drop`, whose destructor would end a value without consuming it; nor is it
+the base of a refinement (**refine.1**), a value the predicate does not hold of being dropped; and
+a linear value cannot become a `Box<dyn Trait>`, which is dropped without its type being known
 (E0319).
 
 **lin.generic.1** A type parameter may be given a linear type unless the generic code may drop a

@@ -88,7 +88,7 @@ and a code never changes meaning.
 | E0316 | Text sliced with a position found in other text | [text.pos.1](text.md) |
 | E0317 | A place the caller lent, or state shared with a value made outside a `with Alloc` block, given memory of an allocator whose loan it cannot hold: the block's, or one the function was given as a borrow | [alloc.view.1](alloc.md) |
 | E0318 | A place that may still hold a linear value where it would be dropped, or across a call that may suspend | [lin.consume.1](linear.md), [lin.cancel.1](linear.md) |
-| E0319 | A linear type made `Copy`, `Clone` or `Drop`, or a linear value made a `dyn` | [lin.forbid.1](linear.md) |
+| E0319 | A linear type made `Copy`, `Clone` or `Drop`, or refined, or a linear value made a `dyn` | [lin.forbid.1](linear.md) |
 | E0320 | A linear type given to a generic function or type that may drop values of it | [lin.generic.1](linear.md) |
 | E0321 | A `linear struct` without an `abandon`, or an `abandon` for a type that is not one | [lin.abandon.1](linear.md) |
 | E0322 | A `&mut` borrow of a refined value or a part of one, as its base, or of a field of a struct with invariants that the function does not hold, that could outlive the call that would check the value: one not itself an argument, or a call whose result, or another value it is given, could keep it | [refine.base.3](refinements.md), [contract.invariant.2](contracts.md) |

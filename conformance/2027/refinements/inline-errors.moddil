@@ -47,3 +47,12 @@ fn take(x: (int where self > 0)) {}
 fn apart() {
     take(one());  //~ E0201
 }
+
+// What its base cannot be is an error where it is written.
+struct Silent {
+    n: int,
+}
+
+fn silent(x: (Silent where self.n > 0)) {}  //~ E0402
+
+fn weak(x: (Weak<int> where true)) {}  //~ E1105

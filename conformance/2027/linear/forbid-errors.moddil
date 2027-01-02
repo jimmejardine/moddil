@@ -62,3 +62,16 @@ struct Plain {
 impl Abandon for Plain {  //~ E0321
     fn abandon(self) {}
 }
+
+// Nor is one refined: a value the predicate does not hold of is dropped.
+impl Debug for Hidden {
+    fn fmt(&self, out: &mut dyn TextWrite) {
+        out.write_str("Hidden");
+    }
+}
+
+type Known = Hidden where self.id > 0;  //~ E0319
+
+type Pair = (Hidden, int) where self.1 > 0;  //~ E0319
+
+fn written(h: (Hidden where self.id > 0)) {}  //~ E0319

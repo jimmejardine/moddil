@@ -1,6 +1,7 @@
 //! What a linear type cannot be (`lin.forbid.1`): `Copy` or `Clone`, which would make a second
 //! value to consume, or `Drop`, whose destructor would end it without consuming it (E0319). Its
-//! coercion to `dyn` is checked where coercions are.
+//! coercion to `dyn` is checked where coercions are, and a refinement of one where the bases of
+//! refinements are (`collect/mod.rs`).
 
 use crate::items::LangTrait;
 use crate::items::Src;

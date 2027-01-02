@@ -407,10 +407,6 @@ not trust a refined place by its type. What is left, in this order:
     it is called (`f(&mut p)`, for an `f: impl Fn(&mut int)` or a `Box<dyn Fn(&mut int)>`):
     E0308 refuses such a closure that stores what it is lent, which the rule could rely on.
 - Small faults the second review found:
-  - in a function of a struct's own impls that takes `mut self`, `let Span { lo, .. } = &mut self;`
-    is E0322, though the function holds the struct and may change it (`contract.invariant.1`);
-  - a refinement of a linear struct is refused (E0318, at the `type`) without saying that one
-    cannot be;
   - text from outside that breaks a struct's invariant traps in `serde`, which no isolated scope
     takes, where one that breaks a refined field is a `DecodeError`: it should be one too, or a
     program that reads what it is sent can be ended by it.

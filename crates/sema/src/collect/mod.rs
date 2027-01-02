@@ -1263,6 +1263,8 @@ impl Collector<'_> {
     /// The errors of the bases of the refinements from `from` on.
     fn refinement_bases(&self, from: &Counts) -> Vec<validate::Found> {
         let mut found = Vec::new();
+        // Where one written in a type is (`refine.inline.1`).
+        let at = |t: &crate::items::TypeDef| self.reporter.origin(t.src, t.node);
         // A refinement's base is `Debug`, for `RefinementError` (`refine.new.1`).
         if let Some(debug) = self.tree.lang_ref(LangTrait::Debug) {
             for t in self.tree.types.since(from.types) {
@@ -1274,7 +1276,7 @@ impl Collector<'_> {
                 if solver.implements(&t.ty, &debug) == crate::traits::Answer::No {
                     found.push((
                         t.src,
-                        None,
+                        at(t),
                         Diagnostic::error(
                             Code::E0402,
                             t.name_range,
@@ -1293,7 +1295,7 @@ impl Collector<'_> {
             if t.refinement.is_some() && t.ty != Ty::Error && self.tree.shares_state(&t.ty) {
                 found.push((
                     t.src,
-                    None,
+                    at(t),
                     Diagnostic::error(
                         Code::E1105,
                         t.name_range,
@@ -1303,6 +1305,26 @@ impl Collector<'_> {
                              pointer, a `dyn` value or a closure): its predicate could turn \
                              false with nothing to check it",
                             t.name, t.ty
+                        ),
+                    ),
+                ));
+            }
+        }
+        // Nor is it linear (`lin.forbid.1`): a value `new` refuses is dropped.
+        let mut solver = crate::traits::Solver::new(&self.tree, &[]);
+        for t in self.tree.types.since(from.types) {
+            if t.refinement.is_some() && solver.is_linear(&t.ty) {
+                found.push((
+                    t.src,
+                    at(t),
+                    Diagnostic::error(
+                        Code::E0319,
+                        t.name_range,
+                        format!(
+                            "`{}` is linear, so it cannot be refined: a value the predicate does \
+                             not hold of is dropped, and a linear one must be consumed. Check it \
+                             in the function that makes it",
+                            t.ty
                         ),
                     ),
                 ));
