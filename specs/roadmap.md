@@ -454,8 +454,12 @@ that finds none.
     trait or with bounded type parameters.
 - What a refined value cannot be used as, though its base can:
   - a closure's call is not a lending call (`g(&mut p)` is E0201);
-  - a conversion to a refinement is E0402 (`Small::new(z.to::<u8>()?)`);
-  - an inline refinement that holds `Self` in a trait's signature is E0102.
+  - an inline refinement that names `Self` or a type parameter is E0102 (`(Vec<Self> where
+    self.len() > 0)`): it is a hidden `type` item of its own, with no parameters (`derive.rs`).
+    To decide first: in a trait's signature one is of no use even of an `int`, as the impl's,
+    written the same, is another type (E0409), and a value of it comes only from a literal. So
+    the two would have to be one type, by their text or by where the trait wrote it. A named one
+    does it all today (`type Full<T> = Vec<T> where self.len() > 0;`, `Full<Self>`).
 - No isolated scope takes a `refinement broken` or an `invariant broken` trap, even for a value
   made and dropped inside the scope. To try: telling a value that lives outside apart.
 - A trap's written reason (`?! "m"`, `unreachable("m")`) is printed by `moddil run` and

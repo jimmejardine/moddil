@@ -800,6 +800,17 @@ impl<'a> Solver<'a> {
     pub fn why_not_inherited(&mut self, ty: &Ty, trait_ref: &TraitRef) -> Option<String> {
         let ty = self.norm(ty);
         let Ty::Refined(..) = ty else { return None };
+        // What a conversion is asked to give (`num.convert.1`).
+        if self.tree.lang(LangTrait::Number) == Some(trait_ref.trait_) {
+            let base = self.tree.plain(&ty);
+            if !matches!(base, Ty::Int | Ty::Num(_)) {
+                return None;
+            }
+            return Some(format!(
+                "only a number type does, and a conversion to one asks no predicate: \
+                 `{ty}::new(x.to::<{base}>()?)` converts to `{base}` and makes the `{ty}` of it"
+            ));
+        }
         let no = self.tree.not_inherited(trait_ref.trait_)?;
         let base = self.tree.base(&ty);
         let saved = self.table.clone();

@@ -1,0 +1,38 @@
+// covers: num.convert.1, refine.new.1
+
+// A number of another type is made a refinement in two steps, each of which can fail: it is
+// converted to the base, and the base's value is asked the predicate.
+
+type Small = u8 where self < 10;
+type Tiny = Small where self < 3;
+type Half = f32 where self < 0.5;
+
+fn small(z: int) -> Small with fail(RangeError | RefinementError) {
+    Small::new(z.to::<u8>()?)?
+}
+
+fn told(z: int) -> int {
+    try { small(z)?.to::<int>()? } catch {
+        RangeError => -1,
+        _          => -2,
+    }
+}
+
+test "each step is asked" {
+    told(7)  // => 7
+    ;
+    told(300)  // => -1
+    ;
+    told(20)  // => -2
+}
+
+test "a refinement of a refinement, and a float" {
+    let t = Tiny::new(small(2) ?! "small") ?! "tiny";
+    t.to::<int>() ?! "an int"  // => 2
+    ;
+    let h = Half::new(0.25.to::<f32>() ?! "exact") ?! "under a half";
+    h + 0.0  // => 0.25
+    ;
+    let o = 4.checked_to::<u8>().map(|n| Small::new(n) ?! "small");
+    o.is_some()  // => true
+}
