@@ -67,31 +67,6 @@ Option<E>) -> Option<E>` of an `Option<A | B>` runs in the interpreter, and nati
 code cannot compile a trap without a site": `error_set_call` gives the member's method the place of
 the set for its result, where a member is written beside its id.
 
-**P207. Contained traps corrupt the heap under the parallel runtime** (`crates/rt`, `crates/lower`;
-M; the first to fix: safe code crashes). Tasks that each catch traps again and again end the
-process with 0xC0000374, in every run on Windows, January 2027; the default runtime is fine:
-
-```moddil
-fn boom(n: int) { let v: Vec<int> = [1]; assert(v[0] != n); }
-fn one() -> bool { let r = try { scope(|s| { boom(1); }, isolate: true)? }; r.is_err() }
-fn many(n: int) -> int { let mut bad = 0; for _ in 0..n { if !one() { bad += 1; } } bad }
-fn main() -> int with spawn, suspend {
-    scope(|s| {
-        let a = s.spawn(|| many(1500));
-        let b = s.spawn(|| many(1500));
-        let c = s.spawn(|| many(1500));
-        a.join() + b.join() + c.join()
-    })
-}
-```
-
-One task alone is fine, and so are scopes that fail with an error or are cancelled, so the fault is
-in containing a trap. The cause is not known. To read first: `write_trapped` (`crates/lower`
-`task.rs`), `trapped` and `keep` (`crates/rt` `host.rs`), and the throw in `unwind.rs`. A fault
-seen there, whether or not it is this one: `last_trapped` (`run.rs`) is one slot for the whole run,
-so a task may be told of another's trap. What a contained trap leaves should be of the task whose
-scope failed.
-
 **P208. The interpreter drops no value of a task nobody joined** (`crates/interp`
 `machine/tasks.rs`; S). Nor one sent to a channel whose receiver is gone. With
 `struct D { k: Rc<int> }`, its `Drop`, and `fn d(k: &Rc<int>) -> D { D { k: k.share() } }`, after
@@ -104,11 +79,6 @@ fail(E) { fail(e); }` and `fn f<E: Debug>(e: E) -> bool { let r = try { fl(e)? }
 `f(p)` of a `p: Pos` (`type Pos = int where self > 0;`) is I0001 natively and in WASM, and runs in
 the interpreter. A set's members are found by `adt()`, which a refinement has none of. To settle:
 a set of a type and its refinement, which would have one id. See P199 and P206.
-
-**P210. A trap while unwinding is reported with the first trap's note** (`crates/rt`; S). Where a
-scope contained a trap and a destructor then traps as the task unwinds, the report names the second
-trap and shows the values of the first `assert` (the last test of
-`conformance/2027/ownership/assign-traps`; native, WASM and parallel).
 
 **P211. A test of cancelling fails now and then** (`conformance/2027/concurrency/cancel.moddil`;
 S). "a trap while unwinding ends the program" failed 2 of 600 runs under the parallel runtime: its

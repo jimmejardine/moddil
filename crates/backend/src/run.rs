@@ -6,21 +6,21 @@
 use moddil_cast::Fit;
 use moddil_mir::{CompileError, Site};
 use moddil_sema::{AdtId, Ty};
-use moddil_syntax::TextRange;
+use std::sync::{Mutex, PoisonError};
 
 use crate::show::{Memory, Show};
-use crate::{Native, Observed};
+use crate::{Asserted, Native, Observed};
 
 /// How much stack a run has: deep enough for the frames `moddil-rt` lets a run have.
 const STACK: usize = 512 * 1024 * 1024;
 
 /// What the observer needs while a run goes on: the sites, the layouts, and what it has seen.
+/// Under a lock, as the run's tasks observe at once under the parallel runtime.
 struct Seen<'a> {
     sites: &'a [Site],
     show: Show<'a>,
     observed: Vec<Observed>,
-    /// The parts of the last `assert` that failed, each with its value if it was evaluated.
-    parts: Vec<(TextRange, Option<String>)>,
+    asserted: Asserted,
 }
 
 /// The process's own memory, read while the values the code shows are alive.
@@ -49,11 +49,13 @@ impl Memory for RawMemory {
     }
 }
 
-/// `moddil-rt`'s observer: renders the value at `addr` for `site`.
-fn observe(cx: *mut (), site: u32, addr: *const u8) {
-    // SAFETY: `cx` is the `Seen` the run installed, on the running thread, alive until the run
-    // ends and the observer is removed.
-    let seen = unsafe { &mut *cx.cast::<Seen<'_>>() };
+/// `moddil-rt`'s observer: renders the value at `addr`, which task `task` observes, for `site`.
+fn observe(cx: *const (), task: usize, site: u32, addr: *const u8) {
+    // SAFETY: `cx` is the `Seen` the run installed, alive until the run's threads have ended and
+    // the observer is removed; a shared borrow, as another thread of the run may have one.
+    let seen = unsafe { &*cx.cast::<Mutex<Seen<'_>>>() };
+    let mut seen = seen.lock().unwrap_or_else(PoisonError::into_inner);
+    let seen = &mut *seen;
     match seen.sites.get(site as usize) {
         Some(Site::Observe(file, range, ty)) => {
             let ty = ty.clone();
@@ -61,15 +63,12 @@ fn observe(cx: *mut (), site: u32, addr: *const u8) {
             let text = seen.show.render(&RawMemory, &ty, addr as u64);
             seen.observed.push((*file, *range, text));
         }
-        Some(Site::Part(range, ty, first)) => {
-            if *first {
-                seen.parts.clear();
-            }
+        Some(Site::Part(of, range, ty, first)) => {
             let text = ty.clone().map(|ty| {
                 // SAFETY: as above, for an evaluated part.
                 seen.show.render(&RawMemory, &ty, addr as u64)
             });
-            seen.parts.push((*range, text));
+            seen.asserted.part(task, *of, *first, *range, text);
         }
         _ => {}
     }
@@ -124,7 +123,7 @@ impl Loaded<'_> {
         let host = &host;
         // What the run writes is kept where this thread's writes are, if they are.
         let kept = moddil_host::kept();
-        let (status, text, observed, (record, shown_suppressed), leaked, parts, exit) =
+        let (status, text, observed, (record, shown_suppressed), leaked, mut asserted, exit) =
             std::thread::scope(|s| {
                 std::thread::Builder::new()
                     .stack_size(STACK)
@@ -153,21 +152,22 @@ impl Loaded<'_> {
                         moddil_rt::set_host(std::ptr::from_ref(host) as usize);
                         moddil_rt::set_trap_text(crate::host::trap_text);
                         let live = moddil_rt::live();
-                        let mut seen = Seen {
+                        let seen = Mutex::new(Seen {
                             sites,
                             show: Show::new(items, dyn_types, moddil_layout::NATIVE_WORD),
                             observed: Vec::new(),
-                            parts: Vec::new(),
-                        };
-                        moddil_rt::set_observer(Some((observe, (&raw mut seen).cast())));
+                            asserted: Asserted::default(),
+                        });
+                        moddil_rt::set_observer(Some((observe, (&raw const seen).cast())));
+                        let mut layouts =
+                            moddil_layout::Layouts::new(items, moddil_layout::NATIVE_WORD);
                         // Room for any result, aligned for any field.
-                        let size =
-                            seen.show.layouts.of(ret).map_or(16, |l| l.size.max(16)) as usize;
+                        let size = layouts.of(ret).map_or(16, |l| l.size.max(16)) as usize;
                         let mut out = vec![0u128; size.div_ceil(16)];
                         // And for any error, after its id.
                         let room = errors
                             .iter()
-                            .map(|t| seen.show.layouts.of(t).map_or(0, |l| l.size))
+                            .map(|t| layouts.of(t).map_or(0, |l| l.size))
                             .max()
                             .unwrap_or(0) as usize;
                         let mut err = vec![0u128; (8 + room).div_ceil(16).max(1)];
@@ -181,6 +181,7 @@ impl Loaded<'_> {
                         // Every task has ended, or (after a trap) is ending, running no more code.
                         moddil_rt::end_run();
                         moddil_rt::set_observer(None);
+                        let mut seen = seen.into_inner().unwrap_or_else(PoisonError::into_inner);
                         let text = match status {
                             // SAFETY: the run returned, so `out` holds a value of type `ret`.
                             0 => Some(seen.show.render(&RawMemory, ret, out.as_ptr() as u64)),
@@ -229,7 +230,7 @@ impl Loaded<'_> {
                             seen.observed,
                             (record, suppressed),
                             leaked,
-                            seen.parts,
+                            seen.asserted,
                             exit,
                         )
                     })
@@ -254,14 +255,9 @@ impl Loaded<'_> {
                 ))),
             },
             _ => match record.trap {
-                // A failed `assert`'s parts, if it is reported where it is (not in its caller).
                 Some(t) => Err(match crate::report::reported(self.sites, &t) {
-                    Native::Trap(class, file, range, _, _, reason)
-                        if t.reported_at(|_| false) == t.site && !t.tracked =>
-                    {
-                        Native::Trap(class, file, range, parts, record.waits, reason)
-                    }
-                    Native::Trap(class, file, range, parts, _, reason) => {
+                    Native::Trap(class, file, range, _, _, reason) => {
+                        let parts = asserted.take(self.sites, &t);
                         Native::Trap(class, file, range, parts, record.waits, reason)
                     }
                     other => other,

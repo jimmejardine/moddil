@@ -66,6 +66,7 @@ pub trait Steps<'a, 'db: 'a>: Emit<'a, 'db> {
                 self.begin(fail);
                 // Each part of the condition, with its value if it was evaluated, for the
                 // report.
+                let of = self.reported_in(self.cx().file, *range);
                 for (k, p) in parts.iter().enumerate() {
                     let Val::Scalar(evaluated) = self.read_local(p.evaluated)? else {
                         continue;
@@ -78,11 +79,11 @@ pub trait Steps<'a, 'db: 'a>: Emit<'a, 'db> {
                     let r = self.place(&p.value)?;
                     let v = self.read(&r)?;
                     let addr = self.spilled(v, &r.ty)?;
-                    self.observed(Site::Part(p.range, Some(r.ty), k == 0), addr);
+                    self.observed(Site::Part(of, p.range, Some(r.ty), k == 0), addr);
                     self.jump(next);
                     self.begin(no);
                     let null = self.null();
-                    self.observed(Site::Part(p.range, None, k == 0), null);
+                    self.observed(Site::Part(of, p.range, None, k == 0), null);
                     self.jump(next);
                     self.begin(next);
                 }

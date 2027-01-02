@@ -549,6 +549,35 @@ fn select_stop_and_deadlock() {
     );
 }
 
+/// The values an `assert` shows are of the trap that ended the run, not of one contained before it.
+#[test]
+fn a_trap_shows_no_other_assert_s_values() {
+    let parts = |body: &str| {
+        let (_, result) = run_one_test(&format!(
+            "struct Loud {{ n: int }}
+            impl Drop for Loud {{ fn drop(self) {{ let v: Vec<int> = [1]; v[self.n]; }} }}
+            fn check(a: int) {{ assert(a == 1); }}
+            test \"t\" {{ {body} }}"
+        ));
+        let Err(Native::Trap(class, _, _, parts, ..)) = result else {
+            panic!("expected a trap, got {result:?}");
+        };
+        let values = parts.into_iter().filter_map(|(_, v)| v);
+        (class, values.collect::<Vec<_>>())
+    };
+    assert_eq!(
+        parts(
+            "let r = try { scope(|s| { let l = Loud { n: 7 }; check(2); }, isolate: true)? }; r.is_ok();"
+        ),
+        (TrapClass::IndexOutOfBounds, vec![])
+    );
+    let (class, values) =
+        parts("let r = try { scope(|s| check(2), isolate: true)? }; r.is_ok(); check(3);");
+    assert_eq!(class, TrapClass::Assertion);
+    assert!(values.contains(&"3".to_string()), "{values:?}");
+    assert!(!values.contains(&"2".to_string()), "{values:?}");
+}
+
 #[test]
 fn cancellation_unwinds_and_isolation_catches_traps() {
     // A failing body cancels its task, whose cleanup runs.

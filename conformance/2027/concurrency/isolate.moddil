@@ -93,3 +93,44 @@ test "a trap in a destructor fails the isolated scope it is in" {
     ;
     cleaned  // => true
 }
+
+// Traps at an `assert` of its own for each `which`.
+fn refuse(which: int) {
+    match which {
+        0 => assert(which == 7),
+        1 => assert(which == 8),
+        _ => assert(which == 9),
+    }
+}
+
+// Where a scope says that `refuse(which)` trapped in it.
+fn told(which: int) -> String {
+    let r = try { scope(|s| refuse(which), isolate: true)? };
+    match r {
+        Ok(_)                   => "".to_string(),
+        Err(Trapped { at, .. }) => at,
+    }
+}
+
+// How many of many traps are not told of as being at `at`.
+fn mistold(which: int, at: &String) -> int {
+    let mut bad = 0;
+    for _ in 0..400 {
+        if told(which) != *at {
+            bad += 1;
+        }
+    }
+    bad
+}
+
+test "tasks that contain traps at once are each told of their own" {
+    let (a, b, c) = (told(0), told(1), told(2));
+    a != b && b != c && c != a  // => true
+    ;
+    scope(|s| {
+        let x = s.spawn(|| mistold(0, &a));
+        let y = s.spawn(|| mistold(1, &b));
+        let z = s.spawn(|| mistold(2, &c));
+        (x.join(), y.join(), z.join())
+    })  // => (0, 0, 0)
+}

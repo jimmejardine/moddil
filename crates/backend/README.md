@@ -25,6 +25,8 @@ point run there and what it observed (`Loaded`), how a run that did not return i
 
 - A value is shown, and a trap reported, as the interpreter does: the conformance suite holds every
   backend to it.
+- The run's tasks observe at once under the parallel runtime, so what `src/run.rs` keeps of a run is
+  under a lock; and a trap shows the values of its own `assert` alone (`src/asserted.rs`).
 - A run leaves nothing allocated: one that returned and did is `Native::Leak`.
 
 ## How to check a change

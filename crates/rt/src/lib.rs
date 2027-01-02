@@ -48,9 +48,9 @@ pub use os_calls::{
     os_unsent, os_wall_clock, os_web_crypto, os_write_stderr, os_write_stdout,
 };
 pub use run::{
-    NO_TASK, begin_run, detach, drop_in, elapsed, end_run, host, join, join_now, keep_text,
-    last_trapped, park, scope_open, scope_run, set_cores, set_host, set_os, set_seed,
-    set_trap_text, set_workers, spawn, stop, stop_requested, task_id, unpark, yield_now,
+    NO_TASK, begin_run, detach, drop_in, elapsed, end_run, host, join, join_now, keep_text, park,
+    scope_open, scope_run, set_cores, set_host, set_os, set_seed, set_trap_text, set_workers,
+    spawn, stop, stop_requested, task_id, unpark, yield_now,
 };
 pub use run::{callback_trapped, export_begin, export_trapped, trapped};
 pub use settings::{add_test_setting, set_test_settings};
@@ -70,6 +70,8 @@ pub const MAX_DEPTH: u32 = 10_000;
 pub struct Trapped {
     /// The site of the check that failed (or of the call too deep).
     pub site: u32,
+    /// The number of the task it happened in.
+    pub task: usize,
     /// Whether the code it is in is tracked.
     pub tracked: bool,
     /// The call sites on the stack, innermost last.
@@ -121,8 +123,9 @@ pub struct Record {
 }
 
 /// What the host gives to see observed values: a function and the context it is called with,
-/// with each observation's site and the address of its value.
-pub type Observer = (fn(*mut (), u32, *const u8), *mut ());
+/// with the number of the task that observes, the observation's site and the address of its value.
+/// It is called on the thread the task runs on: under the parallel runtime, on several at once.
+pub type Observer = (fn(*const (), usize, u32, *const u8), *const ());
 
 /// Installs (or, with `None`, removes) the run's observer.
 pub fn set_observer(o: Option<Observer>) {
@@ -225,13 +228,14 @@ pub unsafe extern "C" fn suppressed(
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_catch_begin")]
 pub extern "C" fn catch_begin() {
-    let (taken, notes) = run::TRACE.with(|t| {
+    let caught = run::TRACE.with(|t| {
         let mut t = t.borrow_mut();
-        let notes: Vec<Box<str>> = t.steps.iter().filter_map(|(_, n)| n.clone()).collect();
-        (std::mem::take(&mut t.suppressed), notes)
+        run::Caught {
+            notes: t.steps.iter().filter_map(|(_, n)| n.clone()).collect(),
+            suppressed: std::mem::take(&mut t.suppressed),
+        }
     });
-    run::CAUGHT.with(|c| c.borrow_mut().push(taken));
-    run::CAUGHT_NOTES.with(|c| c.borrow_mut().push(notes));
+    run::CAUGHT.with(|c| c.borrow_mut().push(caught));
 }
 
 /// `__catch_end`: the innermost `catch` arm is left, and its suppressed errors dropped.
@@ -239,7 +243,6 @@ pub extern "C" fn catch_begin() {
 #[unsafe(export_name = "moddil_rt_catch_end")]
 pub extern "C" fn catch_end() {
     let gone = run::CAUGHT.with(|c| c.borrow_mut().pop());
-    run::CAUGHT_NOTES.with(|c| c.borrow_mut().pop());
     drop(gone);
 }
 
@@ -251,13 +254,13 @@ pub extern "C" fn note_count(of: *const u8) -> u64 {
     let kept = run::CAUGHT.with(|c| {
         c.borrow()
             .iter()
-            .flatten()
+            .flat_map(|c| &c.suppressed)
             .any(|k| k.value().cast_const() == of)
     });
     if kept {
         return 0;
     }
-    run::CAUGHT_NOTES.with(|c| c.borrow().last().map_or(0, Vec::len) as u64)
+    run::CAUGHT.with(|c| c.borrow().last().map_or(0, |c| c.notes.len()) as u64)
 }
 
 /// `__note_at`: the innermost `catch` arm's error's note `i`, as a `&str` at `out` (its address
@@ -269,9 +272,9 @@ pub extern "C" fn note_count(of: *const u8) -> u64 {
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_note_at")]
 pub unsafe extern "C" fn note_at(i: u64, out: *mut usize) {
-    let (p, n) = run::CAUGHT_NOTES.with(|c| {
+    let (p, n) = run::CAUGHT.with(|c| {
         let c = c.borrow();
-        let s = &c.last().expect("a `catch` arm")[i.low::<usize>()];
+        let s = &c.last().expect("a `catch` arm").notes[i.low::<usize>()];
         (s.as_ptr() as usize, s.len())
     });
     // SAFETY: as the caller says.
@@ -288,10 +291,10 @@ pub unsafe extern "C" fn note_at(i: u64, out: *mut usize) {
 pub extern "C" fn suppressed_count(of: *const u8) -> u64 {
     run::CAUGHT.with(|c| {
         let c = c.borrow();
-        if c.iter().flatten().any(|k| k.value().cast_const() == of) {
+        if (c.iter().flat_map(|c| &c.suppressed)).any(|k| k.value().cast_const() == of) {
             return 0;
         }
-        c.last().map_or(0, Vec::len) as u64
+        c.last().map_or(0, |c| c.suppressed.len()) as u64
     })
 }
 
@@ -306,7 +309,7 @@ pub extern "C" fn suppressed_count(of: *const u8) -> u64 {
 pub unsafe extern "C" fn suppressed_at(i: u64, out: *mut usize) {
     let (p, vt) = run::CAUGHT.with(|c| {
         let c = c.borrow();
-        let k = &c.last().expect("a `catch` arm")[i.low::<usize>()];
+        let k = &c.last().expect("a `catch` arm").suppressed[i.low::<usize>()];
         (k.value() as usize, k.vtable())
     });
     // SAFETY: as the caller says.
@@ -347,7 +350,7 @@ pub extern "C" fn escape_unlock() {
 #[unsafe(export_name = "moddil_rt_observe")]
 pub extern "C" fn observe(site: u32, addr: *const u8) {
     if let Some((f, cx)) = run::report(|r| r.observer) {
-        f(cx, site, addr);
+        f(cx, run::me(), site, addr);
     }
 }
 

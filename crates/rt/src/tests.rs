@@ -6,13 +6,13 @@ thread_local! {
     static SEEN: Cell<u32> = const { Cell::new(0) };
 }
 
-fn seen(_: *mut (), site: u32, _: *const u8) {
+fn seen(_: *const (), _: usize, site: u32, _: *const u8) {
     SEEN.with(|s| s.set(site));
 }
 
 #[test]
 fn records_and_takes() {
-    set_observer(Some((seen, std::ptr::null_mut())));
+    set_observer(Some((seen, std::ptr::null())));
     observe(7, std::ptr::null());
     set_observer(None);
     assert_eq!(SEEN.with(Cell::get), 7);
@@ -24,6 +24,7 @@ fn records_and_takes() {
         r.trap,
         Some(Trapped {
             site: 3,
+            task: 0,
             tracked: true,
             stack: Vec::new(),
             note: None,

@@ -86,8 +86,6 @@ pub(crate) struct Report {
     pub(crate) texts: Vec<Box<str>>,
     /// What the host gives its functions (a pointer it owns for the run).
     pub(crate) host: usize,
-    /// The trap of the last isolated scope that failed with one.
-    pub(crate) last_trapped: Option<Trapped>,
     /// What gives a `Trapped`'s text.
     pub(crate) trap_text: Option<crate::host::TrapText>,
     /// The tasks each task asked the length of, until it copies them.
@@ -186,13 +184,13 @@ thread_local! {
     pub(crate) static TRACE: RefCell<Trace> = const { RefCell::new(Trace::new()) };
     /// The traces `errdefer` blocks set aside while they run, innermost last.
     pub(crate) static TRACES_ASIDE: RefCell<Vec<Trace>> = const { RefCell::new(Vec::new()) };
-    /// The suppressed errors of this thread's task's running `catch` arms, innermost last.
-    pub(crate) static CAUGHT: RefCell<Vec<Vec<Kept>>> = const { RefCell::new(Vec::new()) };
+    /// What this thread's task's running `catch` arms took of their errors, innermost last.
+    pub(crate) static CAUGHT: RefCell<Vec<Caught>> = const { RefCell::new(Vec::new()) };
     /// The suppressed errors of the error that left the run, kept for the host to show until it
     /// lets them go ([`crate::release`]).
     pub(crate) static REPORTED: RefCell<Vec<Kept>> = const { RefCell::new(Vec::new()) };
-    /// The notes of this thread's task's running `catch` arms' errors, innermost last.
-    pub(crate) static CAUGHT_NOTES: RefCell<Vec<Vec<Box<str>>>> = const { RefCell::new(Vec::new()) };
+    /// The trap the last isolated scope of this thread's task that failed with one failed with.
+    static CONTAINED: RefCell<Option<Box<Trapped>>> = const { RefCell::new(None) };
 }
 
 /// The trace of an error being raised (`err.trace.1`): the sites where it was raised and passed
@@ -202,6 +200,12 @@ pub(crate) struct Trace {
     /// Each step's site, and the text of the note after its `?`.
     pub(crate) steps: Vec<(u32, Option<Box<str>>)>,
     pub(crate) suppressed: Vec<Kept>,
+}
+
+/// What a `catch` arm took of the error it caught: the errors suppressed with it, and its notes.
+pub(crate) struct Caught {
+    pub(crate) suppressed: Vec<Kept>,
+    pub(crate) notes: Vec<Box<str>>,
 }
 
 /// A suppressed error (`err.suppressed.1`), kept until what it is suppressed with is handled: a
@@ -323,7 +327,7 @@ pub(crate) fn take_trace() -> Trace {
 
 /// What a task keeps of its thread's state while another runs on the thread: its frames (how
 /// deep its calls are, and where a trap finds their sites), the `const` values it is
-/// computing, its allocators in scope, and its error's trace.
+/// computing, its allocators in scope, its error's trace, and the trap it last contained.
 #[derive(Default)]
 pub(crate) struct TaskLocals {
     frames: crate::frames::Saved,
@@ -336,8 +340,8 @@ pub(crate) struct TaskLocals {
     trace_id: [u64; 2],
     trace: Trace,
     aside: Vec<Trace>,
-    caught: Vec<Vec<Kept>>,
-    caught_notes: Vec<Vec<Box<str>>>,
+    caught: Vec<Caught>,
+    contained: Option<Box<Trapped>>,
 }
 
 /// The running task's [`TaskLocals`], taken from its thread.
@@ -354,7 +358,7 @@ pub(crate) fn save_locals() -> TaskLocals {
         trace: TRACE.with(|t| std::mem::take(&mut *t.borrow_mut())),
         aside: TRACES_ASIDE.with(|t| std::mem::take(&mut *t.borrow_mut())),
         caught: CAUGHT.with(|t| std::mem::take(&mut *t.borrow_mut())),
-        caught_notes: CAUGHT_NOTES.with(|t| std::mem::take(&mut *t.borrow_mut())),
+        contained: CONTAINED.with(|t| t.borrow_mut().take()),
     }
 }
 
@@ -371,7 +375,7 @@ pub(crate) fn restore_locals(l: TaskLocals) {
     TRACE.with(|t| *t.borrow_mut() = l.trace);
     TRACES_ASIDE.with(|t| *t.borrow_mut() = l.aside);
     CAUGHT.with(|t| *t.borrow_mut() = l.caught);
-    CAUGHT_NOTES.with(|t| *t.borrow_mut() = l.caught_notes);
+    CONTAINED.with(|t| *t.borrow_mut() = l.contained);
 }
 
 /// Counts `n` more allocations not yet freed (fewer, if negative), unless they are a `const`
@@ -428,7 +432,6 @@ fn new_ctx() -> Arc<Ctx> {
             observer: None,
             texts: Vec::new(),
             host: 0,
-            last_trapped: None,
             trap_text: None,
             trees: std::collections::HashMap::new(),
         }),
@@ -687,9 +690,17 @@ pub fn set_trap_text(f: crate::host::TrapText) {
     report(|r| r.trap_text = Some(f));
 }
 
-/// The trap of the last isolated scope that failed with one, as [`Trapped`].
-pub fn last_trapped() -> Option<Trapped> {
-    report(|r| r.last_trapped.clone())
+/// The trap of the last isolated scope of the running task that failed with one. (Read in a
+/// function of its own, as [`ctx`] is.)
+#[inline(never)]
+pub(crate) fn contained() -> Option<Trapped> {
+    CONTAINED.with(|t| t.borrow().as_deref().cloned())
+}
+
+/// An isolated scope of the running task has failed with trap `t`.
+#[inline(never)]
+fn contain(t: Trapped) {
+    CONTAINED.with(|x| *x.borrow_mut() = Some(Box::new(t)));
 }
 
 /// Records a trap at `site` in the running task: 3 if an isolated scope takes it (the scope
@@ -715,13 +726,14 @@ fn record(site: u32, tracked: bool, waits: Option<String>, contained: bool) -> u
     let contained = contained || kernel.is_some();
     let note = kernel.or_else(crate::allocs::span_note);
     let waits = waits.or_else(|| note.clone());
+    let me = me();
     let t = Trapped {
         site,
+        task: me,
         tracked,
         stack,
         note: note.map(String::into_boxed_str),
     };
-    let me = me();
     with(|s| {
         if contained
             && !s.sched.unwinding(me)
@@ -901,6 +913,7 @@ pub(crate) fn run_task(c: &Arc<Ctx>, t: usize, spec: Start) {
         if s.trap.is_none() {
             s.trap = Some(Trapped {
                 site: Trapped::NOWHERE,
+                task: t,
                 tracked: false,
                 stack: Vec::new(),
                 note: None,
@@ -998,7 +1011,7 @@ pub unsafe extern "C" fn spawn(scope: u64, spec: *const TaskSpec, on: i64) -> u6
 
 /// `__scope_run`: runs `spec` as the scope's body, at once, then waits for every task of the
 /// scope: its body's value at `out` (0), its error at `err` (2), 3 to unwind, 1 for a trap, or
-/// 4 if it failed with a trap ([`last_trapped`]).
+/// 4 if it failed with a trap ([`contained`]).
 ///
 /// # Safety
 ///
@@ -1085,9 +1098,6 @@ pub unsafe extern "C" fn scope_run(
             Err(Failure::Escape) => 3,
         })
     });
-    if let Some(t) = trapped {
-        report(|r| r.last_trapped = Some(t));
-    }
     // The scope's error goes on with them; a new one starts its own trace. (Otherwise they go.)
     if status == 2 {
         let mut trace = winner.unwrap_or_default();
@@ -1099,6 +1109,10 @@ pub unsafe extern "C" fn scope_run(
     }
     drop(others);
     let dropped = drop_all(dropped);
+    // After what is dropped, whose destructors may contain traps of their own.
+    if let Some(t) = trapped {
+        contain(t);
+    }
     if dropped != 0 { dropped } else { status }
 }
 

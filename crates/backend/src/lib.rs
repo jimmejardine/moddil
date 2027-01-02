@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+mod asserted;
 pub mod c_code;
 mod host;
 mod image;
@@ -12,6 +13,7 @@ use moddil_mir::{CompileError, TrapClass};
 use moddil_sema::FileId;
 use moddil_syntax::{Runner, TextRange};
 
+pub use asserted::Asserted;
 pub use image::Image;
 pub use moddil_layout::{TargetSpec, target};
 pub use moddil_lower::Threads;

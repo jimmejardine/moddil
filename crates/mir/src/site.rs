@@ -27,9 +27,9 @@ pub enum Site {
     /// A step of an error's trace (`err.trace.1`): the file, the `fail` or `?`, and the note
     /// written after the `?` if it is known when compiling (the runtime records the text).
     Trace(FileId, TextRange, Option<String>),
-    /// A part of a failed `assert`'s condition: where it is, its type if it was evaluated, and
-    /// whether it is the first part.
-    Part(TextRange, Option<Ty>, bool),
+    /// A part of a failed `assert`'s condition: where the `assert` is, as its [`Site::Trap`]
+    /// says, where the part is, its type if it was evaluated, and whether it is the first part.
+    Part((FileId, TextRange), TextRange, Option<Ty>, bool),
 }
 
 /// The tables a built program reports a trap from, for `sites` in `files` (each one's path
@@ -57,8 +57,9 @@ pub fn tables<R>(sites: &[Site], files: &[(String, String)]) -> [Data<R>; 3] {
                 *file,
                 *range,
             ),
-            Site::Observe(file, range, _) => (2, false, String::new(), *file, *range),
-            Site::Part(range, ..) => (2, false, String::new(), FileId::new(0), *range),
+            Site::Observe(file, range, _) | Site::Part((file, _), range, ..) => {
+                (2, false, String::new(), *file, *range)
+            }
             Site::Fail(file, range) => (3, false, String::new(), *file, *range),
             // A trace's step: its note where a trap's class is.
             Site::Trace(file, range, note) => {

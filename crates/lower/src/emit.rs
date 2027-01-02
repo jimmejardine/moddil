@@ -356,6 +356,13 @@ pub trait Emit<'a, 'db: 'a>: Ir {
         self.trap_in(class, file, range, None);
     }
 
+    /// Where a check at `range` of file `file` is reported: in the code of a call put in place, at
+    /// the call.
+    fn reported_in(&self, file: FileId, range: TextRange) -> (FileId, TextRange) {
+        let cx = self.cx();
+        cx.in_call.map_or((file, range), |call| (cx.file, call))
+    }
+
     /// As [`Emit::trap`], at `range` of file `file`, for the reason it is written with, if it
     /// is with one.
     fn trap_in(
@@ -365,11 +372,8 @@ pub trait Emit<'a, 'db: 'a>: Ir {
         range: TextRange,
         reason: Option<String>,
     ) {
+        let (file, range) = self.reported_in(file, range);
         let cx = self.cx();
-        let (file, range) = match cx.in_call {
-            Some(call) => (cx.file, call),
-            None => (file, range),
-        };
         // A broken precondition is the caller's, wherever it is checked: but the code of a
         // call put in place has its caller's place already, the call's.
         let tracked = cx.tracked || (class == TrapClass::Precondition && cx.in_call.is_none());

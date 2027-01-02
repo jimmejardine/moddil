@@ -26,6 +26,7 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use moddil_backend::Asserted;
 use moddil_backend::show::{Memory, Show};
 use moddil_mir::Site;
 use moddil_mir::TrapClass;
@@ -335,9 +336,9 @@ impl Host {
             .enumerate()
             .filter_map(|(k, site)| {
                 let n = match site {
-                    Site::Observe(_, _, ty) | Site::Part(_, Some(ty), _) => show.in_place(ty)?,
+                    Site::Observe(_, _, ty) | Site::Part(_, _, Some(ty), _) => show.in_place(ty)?,
                     // A part that was not evaluated has no value.
-                    Site::Part(_, None, _) => 0,
+                    Site::Part(_, _, None, _) => 0,
                     _ => return None,
                 };
                 Some(format!("{k}:{n}"))
@@ -633,7 +634,7 @@ type Ran = (Vec<Observed>, Result<(String, Option<u8>), Wasm>);
 fn run_entry(c: &Compiled<'_>, host: &mut Host, k: usize, main: Option<&str>) -> Ran {
     let mut show = Show::new(c.items, &c.dyn_types, moddil_layout::WASM32_WORD);
     let mut observed = Vec::new();
-    let mut parts: Vec<(TextRange, Option<String>)> = Vec::new();
+    let mut asserted = Asserted::default();
     let entry = &c.entries[k];
     // A result shown from its own bytes comes with the status, dropped; any other is read,
     // and then dropped.
@@ -656,12 +657,9 @@ fn run_entry(c: &Compiled<'_>, host: &mut Host, k: usize, main: Option<&str>) ->
                     let text = show.render(&mem, ty, addr);
                     observed.push((*file, *range, text));
                 }
-                Some(Site::Part(range, ty, first)) => {
-                    if *first {
-                        parts.clear();
-                    }
+                Some(Site::Part(of, range, ty, first)) => {
                     let text = ty.as_ref().map(|t| show.render(&mem, t, addr));
-                    parts.push((*range, text));
+                    asserted.part(0, *of, *first, *range, text);
                 }
                 _ => {}
             }
@@ -759,7 +757,7 @@ fn run_entry(c: &Compiled<'_>, host: &mut Host, k: usize, main: Option<&str>) ->
                 waits,
                 ..
             },
-        ) => Err(trap_of(&c.sites, &t, parts, waits)),
+        ) => Err(trap_of(&c.sites, &t, asserted, waits)),
         (status, ..) => Err(Wasm::Crash(format!(
             "a run that ended with status {status}"
         ))),
@@ -807,6 +805,9 @@ fn record(words: &str) -> Record {
     let at = |k: usize| w.get(k).copied().unwrap_or(0);
     let trap = (at(0) == 1).then(|| moddil_rt::Trapped {
         site: at(1),
+        // Its tasks run one at a time, and the last to fail an `assert` is the one that ended the
+        // run: none is told from another.
+        task: 0,
         tracked: at(2) == 1,
         stack: w.iter().skip(6).take(at(5) as usize).copied().collect(),
         // What was noted of it comes with the record's waits, as a note is written.
@@ -862,13 +863,12 @@ fn record(words: &str) -> Record {
 fn trap_of(
     sites: &[Site],
     t: &moddil_rt::Trapped,
-    parts: Vec<(TextRange, Option<String>)>,
+    mut asserted: Asserted,
     waits: Option<String>,
 ) -> Wasm {
     match moddil_backend::reported(sites, t) {
         moddil_backend::Native::Trap(class, file, range, _, _, reason) => {
-            let here = t.reported_at(|_| false) == t.site && !t.tracked;
-            let parts = if here { parts } else { Vec::new() };
+            let parts = asserted.take(sites, t);
             Wasm::Trap(class, file, range, parts, waits, reason)
         }
         moddil_backend::Native::Unsupported(why) => Wasm::Unsupported(why),
