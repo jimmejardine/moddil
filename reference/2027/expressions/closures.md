@@ -32,9 +32,9 @@ bounds a type parameter the same way (`-> R` left out means `-> ()`), with `FnMu
 place of `Fn`; only these three traits are written with `(…) -> …` (E0401). A closure passed for
 such a parameter takes its parameters' and result's types from the bound, and what the bound leaves
 to the call's other arguments from them, whether they are written before it or after (`fn
-along<T>(f: impl Fn(&T) -> int, v: T) -> int`, called `along(|x| x.len(), v)`). The closure traits are
-the prelude's ([The prelude](../prelude.md)): every closure implements `FnOnce`; one that does not
-move out what it captures, `FnMut` too; one that does not change it either, `Fn` too. A closure
+along<T>(f: impl Fn(&T) -> int, v: T) -> int`, called `along(|x| x.len(), v)`). The closure traits
+are the prelude's ([The prelude](../prelude.md)): every closure implements `FnOnce`; one that does
+not move out what it captures, `FnMut` too; one that does not change it either, `Fn` too. A closure
 passed where a kind it does not have is needed is an error (E0801).
 
 **expr.closure.call.1** `f(a₁, …, aₙ)`, for `f` a closure or a value of a type parameter bounded by

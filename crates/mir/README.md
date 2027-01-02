@@ -566,15 +566,15 @@ cleanup unwinding out of it runs, and traps `TrapClass::Refinement` if it does n
 MIR interpreter, which calls a `dyn` method by its instance, runs this body for such a call
 (`CallPlan::Kept`), so the trap is reported at the `dyn` call on every runner.
 
-**What a call was lent** (`refine.base.3`, `refine.base.2`) is asked on each way out of the
-call: after it, on its error edge, and in the cleanup of a scope item held for the call alone
-(`ScopeItem::Lent`), which unwinding from the call runs. What a `&mut` borrow lends is
-recorded where the borrow is made (`Cfg::mut_borrow_of`: a local assigned once, by a `&mut`
-borrow), so the other arguments' blocks do not lose it. A closure's call gives its arguments
-as one tuple, which lends what they do (`Builder::call_closure`). What a guard that fails gives back to
-the value matched is asked too, where a name its pattern bound `mut` may have changed it
-(`Builder::put_back`), once the value has all its parts. A value asked is a whole one: reading
-it for the check is a use of a moved value (E0303) if a field of it is still out.
+**What a call was lent** (`refine.base.3`, `refine.base.2`) is asked on each way out of the call:
+after it, on its error edge, and in the cleanup of a scope item held for the call alone
+(`ScopeItem::Lent`), which unwinding from the call runs. What a `&mut` borrow lends is recorded
+where the borrow is made (`Cfg::mut_borrow_of`: a local assigned once, by a `&mut` borrow), so the
+other arguments' blocks do not lose it. A closure's call gives its arguments as one tuple, which
+lends what they do (`Builder::call_closure`). What a guard that fails gives back to the value
+matched is asked too, where a name its pattern bound `mut` may have changed it
+(`Builder::put_back`), once the value has all its parts. A value asked is a whole one: reading it
+for the check is a use of a moved value (E0303) if a field of it is still out.
 
 **Rebias glue** (`Mono::code(&Code::Rebias(ty))`; `rc.task.2`) is the same walk with
 another leaf, for a value a task was moved: on each part that can own an `Rc`
