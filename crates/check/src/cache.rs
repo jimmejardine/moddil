@@ -30,7 +30,7 @@
 //! Entries are in `checked/` of the per-user cache (`moddil_project::cache_dir`), in one
 //! SQLite database a compiler (a compiler built again starts another), which the commands
 //! that run at once read and write together. An entry not read for `KEPT_FOR` is removed,
-//! and so is the database of a compiler that no command ran for as long.
+//! and the database of a compiler that no command ran for three days ([`expiry`]).
 //! `MODDIL_CACHE_CHECKED=off` reads and writes none.
 //!
 //! [`diagnostics`] is a project's check through it: what `moddil`'s commands, its cache process and
@@ -47,13 +47,18 @@ use sha2::{Digest, Sha256};
 
 use turn::Turn;
 
+mod expiry;
 mod turn;
 
-/// How long an entry nothing read is kept, and a database no command opened.
+/// How long an entry nothing read is kept, in a database that is used: one that is not goes
+/// sooner ([`expiry`]).
 const KEPT_FOR: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 /// How often a command that stores an entry looks for what to remove, and how often an
 /// entry read is marked as read.
 const PRUNED_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// The file whose time is when what nothing reads was last looked for.
+const PRUNED: &str = "pruned";
 
 /// How long a command waits for another that writes the database.
 const BUSY_FOR: Duration = Duration::from_secs(5);
@@ -91,7 +96,12 @@ impl Store {
     /// nothing is read or kept.
     fn open(dir: &std::path::Path) -> Option<Store> {
         std::fs::create_dir_all(dir).ok()?;
-        let db = rusqlite::Connection::open(Store::path(dir)).ok()?;
+        let path = Store::path(dir);
+        // A compiler's first command: the databases grow in number here.
+        if !path.exists() {
+            expiry::expire(dir, &path);
+        }
+        let db = rusqlite::Connection::open(path).ok()?;
         db.busy_timeout(BUSY_FOR).ok()?;
         // Readers do not wait for a writer, and a command that is killed loses at most
         // what it was writing.
@@ -124,6 +134,7 @@ impl Store {
              ) WITHOUT ROWID;",
         )
         .ok()?;
+        expiry::mark(&db);
         Some(Store(db))
     }
 
@@ -745,16 +756,14 @@ impl Mods {
     }
 }
 
-/// Removes this compiler's entries nothing read for [`KEPT_FOR`], and the databases of the
-/// compilers no command ran for as long, and the built C code and the fetched sources nothing
+/// Removes this compiler's entries nothing read for [`KEPT_FOR`], the databases of the
+/// compilers no command ran for three days, and the built C code and the fetched sources nothing
 /// reads any more ([`moddil_ffi::sweep`]): once in [`PRUNED_EVERY`], as a file in the
 /// directory records.
 fn prune(dir: &std::path::Path, store: &Store) {
-    let now_at = SystemTime::now();
-    let age = |t: SystemTime| now_at.duration_since(t).unwrap_or_default();
-    let mark = dir.join("pruned");
+    let mark = dir.join(PRUNED);
     let last = std::fs::metadata(&mark).and_then(|m| m.modified());
-    if last.is_ok_and(|t| age(t) < PRUNED_EVERY) {
+    if last.is_ok_and(|t| t.elapsed().unwrap_or_default() < PRUNED_EVERY) {
         return;
     }
     let _ = std::fs::write(&mark, "");
@@ -779,23 +788,7 @@ fn prune(dir: &std::path::Path, store: &Store) {
         [now() - KEPT_FOR.as_secs().cast_signed()],
     );
     turn::prune(store);
-    // This compiler ran now, whatever its database's file says.
-    let own = Store::path(dir);
-    if let Ok(f) = std::fs::File::options().write(true).open(&own) {
-        let _ = f.set_modified(now_at);
-    }
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for e in entries.flatten() {
-        let old = e
-            .metadata()
-            .and_then(|m| m.modified())
-            .is_ok_and(|t| age(t) > KEPT_FOR);
-        if old && e.file_name() != "pruned" && !e.path().starts_with(&own) {
-            let _ = std::fs::remove_file(e.path());
-        }
-    }
+    expiry::expire(dir, &Store::path(dir));
 }
 
 /// What the cache holds.

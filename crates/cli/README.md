@@ -88,8 +88,9 @@ moddil run --wasm file.moddil      # `main` as WebAssembly, in Node (and `test -
   `build`, `test`), in any worktree, checks only the mods that changed and those that depend
   on them, and shows what was kept for the rest. Only a program checked whole, with no
   errors, leaves entries (its warnings); the items and the effects of every mod are still
-  collected and settled each time. An entry nothing read for 14 days is removed, and so is
-  the database of a compiler no command ran for as long. A program checked before as it is now (every
+  collected and settled each time. An entry nothing read for 14 days is removed, and
+  the database of a compiler no command ran for 3 days (looked for once a day, and by the first
+  command of a compiler built again). A program checked before as it is now (every
   mod of it, with no errors) is kept whole beside them, its items, effects and diagnostics:
   the next command on it collects and checks nothing, and checks the functions it runs as
   it reaches them (the last four states of a project are kept). The mods a program's own
