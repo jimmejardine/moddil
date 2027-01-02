@@ -2,6 +2,7 @@
 //! Chrome, served from a local HTTP server that the page reports back to), with the same log and
 //! exit code as native code.
 
+#[cfg(windows)]
 use moddil_cast::Fit;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;

@@ -238,10 +238,8 @@ mod os {
         }
         let listener = UnixListener::bind(&address)?;
         std::fs::set_permissions(&address, std::fs::Permissions::from_mode(0o600))?;
-        for stream in listener.incoming() {
-            if let Ok(mut stream) = stream {
-                each(&mut stream);
-            }
+        for mut stream in listener.incoming().flatten() {
+            each(&mut stream);
         }
         Ok(())
     }

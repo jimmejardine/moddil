@@ -25,12 +25,12 @@
 //! What a build of a program generated is kept the same way ([`made`], [`keep_made`]):
 //! the objects, under the program whole, where its files are and how they were built.
 //!
-//! Processes that want the same mods checked at once take turns ([`turn`]), in the database too.
+//! Processes that want the same mods checked at once take turns (`turn`), in the database too.
 //!
 //! Entries are in `checked/` of the per-user cache (`moddil_project::cache_dir`), in one
 //! SQLite database a compiler (a compiler built again starts another), which the commands
 //! that run at once read and write together. An entry not read for `KEPT_FOR` is removed,
-//! and the database of a compiler that no command ran for three days ([`expiry`]).
+//! and the database of a compiler that no command ran for three days (`expiry`).
 //! `MODDIL_CACHE_CHECKED=off` reads and writes none.
 //!
 //! [`diagnostics`] is a project's check through it: what `moddil`'s commands, its cache process and

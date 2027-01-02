@@ -21,6 +21,7 @@ seh = "seh"         # Windows' structured exception handling
 sme = "sme"         # Arm's Scalable Matrix Extension
 ist = "ist"         # a time zone's abbreviation
 olt = "olt"         # LLVM's ordered less-than
+fpr = "fpr"         # a fingerprint, in what `gpg` lists
 # Words of our own.
 selfs = "selfs"
 lits = "lits"
