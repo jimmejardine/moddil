@@ -96,6 +96,10 @@ Two traps no isolated scope takes, wherever they are raised: `refinement broken`
 value the predicate or the invariant does not hold of may live outside the scope (a refined
 local a task borrowed, a struct it changed), and would be left so once the scope had failed
 with `Trapped`: these end the program, as a trap while unwinding does (**task.cancel.2**).
+A value made and dropped inside the scope is no exception. One changed through a borrow (a
+parameter's, a capture's) does not say where it lives; and one that is a local of the task would
+still be read broken as the task unwinds, by the `defer`s and the destructors of the blocks it
+leaves.
 One raised in a kernel's instance is taken as any trap is (**gpu.trap.1**): an instance
 changes only its own values and its tile.
 

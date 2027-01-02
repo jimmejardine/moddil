@@ -427,8 +427,6 @@ nothing.
     written the same, is another type (E0409), and a value of it comes only from a literal. So
     the two would have to be one type, by their text or by where the trait wrote it. A named one
     does it all today (`type Full<T> = Vec<T> where self.len() > 0;`, `Full<Self>`).
-- No isolated scope takes a `refinement broken` or an `invariant broken` trap, even for a value
-  made and dropped inside the scope. To try: telling a value that lives outside apart.
 - What a built program does not say of a trap that `moddil run` does: the values of a failed
   `assert`'s parts (their types' tables and source would have to be in the program); and a C
   library (`moddil build --lib`) says only that a function called from C trapped, not which trap
