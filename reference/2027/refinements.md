@@ -294,7 +294,10 @@ already, or an error (E0201).
 **refine.inline.1** A refinement may be written in a type, in parentheses: `(u32 where self >= 1)`,
 in a parameter, a field, a result or a `let`'s type. It is a refinement of its own, without a
 name, shown as written: its values come from literals (**refine.lit.1**) and from values of it,
-so a value that must be checked when it runs is given a named refinement and its `X::new`. `type`
+so a value that must be checked when it runs is given a named refinement and its `X::new`. Two
+written separately are two types, the same text or not. It names neither `Self` nor a parameter of
+an item it is in, in its base or its predicate (E0102): that is a generic refinement, declared with
+a name (`type Full<T> = Vec<T> where self.len() > 0;`, used as `Full<Self>` or `Full<T>`). `type`
 items may name each other in any order.
 
 **refine.pat.1** At the top of a `match` arm, `q: X` matches a value of `X`'s base for which `p`

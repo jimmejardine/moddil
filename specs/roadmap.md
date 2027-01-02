@@ -420,13 +420,6 @@ nothing.
     trait or with bounded type parameters, and of a closure whose captures are not seen where
     it is called (`f(&mut p)`, for an `f: impl Fn(&mut int)` or a `Box<dyn Fn(&mut int)>`):
     E0308 refuses such a closure that stores what it is lent, which the rule could rely on.
-- What a refined value cannot be used as, though its base can:
-  - an inline refinement that names `Self` or a type parameter is E0102 (`(Vec<Self> where
-    self.len() > 0)`): it is a hidden `type` item of its own, with no parameters (`derive.rs`).
-    To decide first: in a trait's signature one is of no use even of an `int`, as the impl's,
-    written the same, is another type (E0409), and a value of it comes only from a literal. So
-    the two would have to be one type, by their text or by where the trait wrote it. A named one
-    does it all today (`type Full<T> = Vec<T> where self.len() > 0;`, `Full<Self>`).
 - What a built program does not say of a trap that `moddil run` does: the values of a failed
   `assert`'s parts (their types' tables and source would have to be in the program); and a C
   library (`moddil build --lib`) says only that a function called from C trapped, not which trap

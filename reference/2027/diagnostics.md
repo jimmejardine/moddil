@@ -24,7 +24,7 @@ and a code never changes meaning.
 | E0001 | Syntax error | [syntax.grammar.1](syntax.md) |
 | E0002 | A comparison chain in more than one direction | [expr.cmp.chain.2](expressions/comparison.md) |
 | E0101 | Unresolved name | [names.resolve.1](names.md) |
-| E0102 | Unresolved type, or a const parameter or a unit where a type is expected | [names.type.1](names.md), [generic.const.2](generics.md), [unit.decl.4](units.md) |
+| E0102 | Unresolved type, or a const parameter or a unit where a type is expected | [names.type.1](names.md), [generic.const.2](generics.md), [unit.decl.4](units.md), [refine.inline.1](refinements.md) |
 | E0103 | Duplicate definition, or an item with the name of an import | [names.item.1](names.md), [names.item.2](names.md), [mod.names.1](modules.md) |
 | E0104 | Duplicate parameter | [item.fn.params.1](items/functions.md) |
 | E0105 | A name not bound in every alternative of `\|` | [pat.or.1](patterns.md) |

@@ -323,6 +323,10 @@ pub(crate) fn resolve_type(t: &ast::Type, scope: &Scope, diags: &mut Vec<Diagnos
         // `(u32 where self >= 1)`: the hidden `type` item the expansion made of it
         // (`refine.inline.1`).
         ast::Type::Refined(_) => {
+            if let Some((at, why)) = crate::derive::inline_refinement_refused(t.syntax()) {
+                diags.push(Diagnostic::error(Code::E0102, at, why));
+                return Ty::Error;
+            }
             let name = crate::derive::inline_refinement_name(range);
             match scope.tree.lookup(scope.module, &name) {
                 Some(Def::Type(t)) => type_of_item(scope.tree, t),

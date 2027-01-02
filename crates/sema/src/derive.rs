@@ -78,6 +78,41 @@ pub(crate) fn inline_refinement_name(range: TextRange) -> String {
     format!("__Refined_{}_{}", range.start, range.end)
 }
 
+/// Why the refinement `node`, written in a type, cannot be one, if it names `Self` or a parameter
+/// of an item it is in (`refine.inline.1`): its hidden `type` item has no parameters, so such a
+/// one has no item. Where the name is, and what to write instead.
+pub(crate) fn inline_refinement_refused(node: &SyntaxNode) -> Option<(TextRange, String)> {
+    let params: Vec<SyntaxNode> = node
+        .ancestors()
+        .filter_map(|n| n.child(K::GENERIC_PARAMS))
+        .flat_map(|g| g.children().collect::<Vec<_>>())
+        .collect();
+    (node.descendants_of(|k| k == K::PATH_SEGMENT).into_iter()).find_map(|s| {
+        // A path's first name only: the others are found in what it names.
+        if s.parent()?.children().next().as_ref() != Some(&s) {
+            return None;
+        }
+        let name = s
+            .child_tokens()
+            .find(|t| t.kind() == K::IDENT || t.kind().is_keyword())?;
+        let (at, name) = (name.text_range(), name.text());
+        let (param, base) = if name == "Self" {
+            ("T".to_string(), "Vec<T>".to_string())
+        } else {
+            let p = params.iter().find(|p| name_of(p) == name)?;
+            match p.kind() {
+                K::TYPE_PARAM => (name.to_string(), format!("Vec<{name}>")),
+                _ => (p.text().to_string().trim().to_string(), "…".to_string()),
+            }
+        };
+        let why = format!(
+            "a refinement written in a type cannot name `{name}`: declare it with a name, \
+             `type Full<{param}> = {base} where …;`, and write `Full<{name}>`"
+        );
+        Some((at, why))
+    })
+}
+
 /// A struct's or variant's fields, as a derive sees them.
 struct Variant {
     /// How it is written in a pattern or expression: `Point`, `Shape::Circle`.
@@ -505,6 +540,10 @@ pub(crate) fn expand_onto(
         // A refinement written in a type, `(u32 where self >= 1)` (`refine.inline.1`): a hidden
         // `type` item of its own, which the type names by where it is.
         for r in node.descendants_of(|k| k == K::REFINED_TYPE).into_iter() {
+            // One that names what the item has not is an error where it is written.
+            if inline_refinement_refused(&r).is_some() {
+                continue;
+            }
             let base = r.children().find_map(ast::Type::cast);
             let pred = r.children().find_map(ast::Expr::cast);
             let (Some(base), Some(pred)) = (base, pred) else {

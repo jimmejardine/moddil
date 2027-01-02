@@ -1,0 +1,49 @@
+// covers: refine.inline.1
+
+// A refinement written in a type names nothing of the item it is in: not `Self`, nor a parameter
+// of its, in the base or in the predicate. One declared with a name does (`Full<Self>`).
+
+type Full<T> = Vec<T> where self.len() > 0;
+type Below<const N: int> = int where self < N;
+
+trait Gather {
+    fn all(v: (Vec<Self> where self.len() > 0)) -> int;  //~ E0102
+    fn named(v: Full<Self>) -> int;
+    fn item(v: (Self::Item where true));  //~ E0102
+    type Item;
+}
+
+fn first<T>(v: (Vec<T> where self.len() > 0)) {}  //~ E0102
+
+fn first_named<T>(v: Full<T>) {}
+
+struct Held<T> {
+    some: (Vec<T> where self.len() > 0),  //~ E0102
+    named: Full<T>,
+}
+
+impl<T: Default + PartialEq> Held<T> {
+    fn with(self, f: impl Fn((Option<T> where self.is_some()))) {  //~ E0102
+        let n: (int where T::default() == T::default()) = 3;  //~ E0102
+    }
+
+    fn of(me: (&Self where true)) {}  //~ E0102
+}
+
+fn under<const N: int>(x: (int where self < N)) {}  //~ E0102
+
+fn under_named<const N: int>(x: Below<N>) {}
+
+// What the item does not declare is unknown in it as anywhere.
+fn unknown<T>(v: (Vec<Nope> where self.len() > 0)) {}  //~ E0102
+
+// Two written the same are two types.
+fn one() -> (int where self > 0) {
+    1
+}
+
+fn take(x: (int where self > 0)) {}
+
+fn apart() {
+    take(one());  //~ E0201
+}

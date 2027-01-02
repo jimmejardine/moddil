@@ -1461,6 +1461,43 @@ type Some2<T> = Vec<T> where self.len() > 0;
     ));
 }
 
+/// A refinement written in a type that names `Self` or a parameter says to declare it with a
+/// name, and how (`refine.inline.1`).
+#[test]
+fn a_refinement_in_a_type_that_names_a_parameter_says_to_name_it() {
+    for (text, name, declared) in [
+        (
+            "trait All { fn all(v: (Vec<Self> where self.len() > 0)); }",
+            "Self",
+            "type Full<T> = Vec<T> where …;",
+        ),
+        (
+            "fn f<U: Ord>(v: (Vec<U> where self.len() > 0)) {}",
+            "U",
+            "type Full<U> = Vec<U> where …;",
+        ),
+        (
+            "struct Few<const N: int> { n: (int where self < N) }",
+            "N",
+            "type Full<const N: int> = … where …;",
+        ),
+    ] {
+        let db = Database::default();
+        let file = Program::single(&db, "test.moddil".to_string(), text.to_string());
+        let ds = diagnostics(&db, file);
+        assert_eq!(ds.len(), 1, "{ds:?}");
+        assert_eq!(ds[0].code.as_str(), "E0102");
+        let want = format!(
+            "a refinement written in a type cannot name `{name}`: declare it with a name, \
+             `{declared}`, and write `Full<{name}>`"
+        );
+        assert_eq!(ds[0].message, want);
+        // At the name, and not at the whole type.
+        let at = ds[0].range.to_range();
+        assert_eq!(&text[at], name);
+    }
+}
+
 /// A refinement of a refinement is used as its base's base (`refine.1`).
 #[test]
 fn a_refinement_may_be_of_a_refinement() {
