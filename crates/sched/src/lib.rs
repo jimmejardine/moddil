@@ -307,7 +307,7 @@ struct TaskState<V, D> {
     seq: u64,
     /// What drops its value, if nobody takes it.
     drop: Option<D>,
-    /// What drops its error, if it is suppressed (`err.suppressed.1`).
+    /// What drops its error, if it is suppressed (`err.suppressed.1`) or nobody takes it.
     err_drop: Option<D>,
 }
 
@@ -389,13 +389,13 @@ pub type Dropped<D, V> = Vec<(D, V)>;
 /// values nobody took, to be dropped.
 pub type ScopeEnd<V, T, D> = (Result<Option<V>, Failure<V, T>>, Dropped<D, V>);
 
-impl<V: Item, T: Clone, D: Copy, H: Host> Default for Scheduler<V, T, D, H> {
+impl<V: Item, T: Clone, D: Clone, H: Host> Default for Scheduler<V, T, D, H> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
+impl<V: Item, T: Clone, D: Clone, H: Host> Scheduler<V, T, D, H> {
     /// A scheduler with the run's own task, and no OS.
     pub fn new() -> Self {
         Scheduler {
@@ -617,13 +617,13 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
         });
         // A detached task's value: nobody will take it.
         if task.detached
-            && let (Some(Outcome::Value(v)), Some(d)) = (&task.outcome, task.drop)
+            && let (Some(Outcome::Value(v)), Some(d)) = (&task.outcome, &task.drop)
         {
-            dropped.push((d, v.clone()));
+            dropped.push((d.clone(), v.clone()));
             task.outcome = Some(Outcome::Cancelled);
         }
         if let (Some(e), Some(s)) = (fails, scope) {
-            let d = self.tasks[t].err_drop;
+            let d = self.tasks[t].err_drop.clone();
             self.fail_with(s, Failure::Error(e), d, t);
         }
         if let (true, Some(s)) = (escaped, scope) {
@@ -755,14 +755,14 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
             Some(Outcome::Error(e)) => {
                 self.tasks[t].outcome = Some(Outcome::Cancelled);
                 if let Some(s) = self.tasks[t].scope {
-                    let d = self.tasks[t].err_drop;
+                    let d = self.tasks[t].err_drop.clone();
                     self.fail_with(s, Failure::Error(e), d, t);
                 }
                 None
             }
             Some(Outcome::Value(v)) => {
                 self.tasks[t].outcome = Some(Outcome::Cancelled);
-                self.tasks[t].drop.map(|d| (d, v))
+                self.tasks[t].drop.clone().map(|d| (d, v))
             }
             _ => None,
         }
@@ -787,18 +787,16 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
     }
 
     /// How scope `s` ends, once its tasks have: its failure, or its body's value (`None` for no
-    /// value). The values of its other tasks that nobody took are given back to be dropped.
+    /// value). The values of its other tasks that nobody took are given back to be dropped, and its
+    /// body's too if the scope failed.
     pub fn scope_result(&mut self, s: usize) -> ScopeEnd<V, T, D> {
         let mut dropped = Vec::new();
-        for &t in &self.scopes[s].tasks[1..] {
-            if let (Some(Outcome::Value(v)), Some(d)) = (&self.tasks[t].outcome, self.tasks[t].drop)
-            {
-                dropped.push((d, v.clone()));
-            }
-        }
-        for &t in &self.scopes[s].tasks.clone()[1..] {
-            if matches!(self.tasks[t].outcome, Some(Outcome::Value(_))) {
-                self.tasks[t].outcome = Some(Outcome::Cancelled);
+        let taken = usize::from(self.scopes[s].failure.is_none());
+        for &t in &self.scopes[s].tasks[taken..] {
+            let task = &mut self.tasks[t];
+            if let Some(Outcome::Value(v)) = &task.outcome {
+                dropped.extend(task.drop.clone().map(|d| (d, v.clone())));
+                task.outcome = Some(Outcome::Cancelled);
             }
         }
         if let Some(f) = self.scopes[s].failure.take() {
@@ -814,6 +812,22 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
             _ => Ok(None),
         };
         (r, dropped)
+    }
+
+    /// As [`Scheduler::scope_result`], where nobody takes how the scope ended, as its owner
+    /// unwinds: the body's value or the scope's error is given back to be dropped too.
+    pub fn scope_abandoned(&mut self, s: usize) -> Dropped<D, V> {
+        let (result, mut dropped) = self.scope_result(s);
+        let (drop, v) = match result {
+            Ok(Some(v)) => (self.tasks[self.scopes[s].tasks[0]].drop.clone(), v),
+            Err(Failure::Error(e)) => {
+                let of = self.scopes[s].failure_task;
+                (of.and_then(|t| self.tasks[t].err_drop.clone()), e)
+            }
+            _ => return dropped,
+        };
+        dropped.extend(drop.map(|d| (d, v)));
+        dropped
     }
 
     /// Asks scope `s` to stop (`task.stop.1`).

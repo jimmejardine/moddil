@@ -3,8 +3,8 @@
 
 use moddil_cast::{Fit, Low};
 use moddil_mir::{
-    AggregateKind, Body, CatchOp, FnKind, Intrinsic, MemOp, Place, Projection, PtrOp, Rvalue,
-    Statement, Terminator, TrapClass,
+    AggregateKind, Body, CatchOp, FnKind, Intrinsic, MemOp, Operand, Place, Projection, PtrOp,
+    Rvalue, Statement, Terminator, TrapClass,
 };
 use moddil_sema::{Callee, ConstValue, Db, FileId, FnId, Item, LangType, Owner, Program, Ty};
 use moddil_syntax::TextRange;
@@ -14,7 +14,7 @@ use crate::dispatch::Dispatch;
 use crate::natives::Natives;
 use crate::ops;
 use crate::sched::{Outcome, Scheduler};
-use crate::stack::{Frame, PendingDrop, Ret, Stack, Static};
+use crate::stack::{DropCall, Frame, PendingDrop, Ret, Stack, Static};
 use crate::value::{Pointer, Value};
 use crate::{MAX_DEPTH, Observer, Stop, Trap};
 
@@ -60,6 +60,12 @@ struct Machine<'a> {
     /// Each task's suppressed errors (`err.suppressed.1`), by trace as `traces` has them: each a
     /// value kept on the heap, and its type.
     sup_values: std::collections::HashMap<usize, Vec<Vec<Suppressed>>>,
+    /// The destructors of what the running step leaves to nobody, which run as it ends: in the
+    /// frame it is in, before that goes on or unwinds.
+    left: Vec<DropCall>,
+    /// Those of what nobody will take of a task that has ended, which it runs before another
+    /// task does, by its number.
+    ending: std::collections::HashMap<usize, Vec<DropCall>>,
     /// Each task's running `catch` arms' suppressed errors, innermost last.
     caught: std::collections::HashMap<usize, Vec<Vec<Suppressed>>>,
     /// Each task's running `catch` arms' errors' notes (`err.trace.1`), innermost last.
@@ -317,6 +323,8 @@ impl<'a> Machine<'a> {
             allocs: std::collections::HashMap::new(),
             traces: std::collections::HashMap::new(),
             sup_values: std::collections::HashMap::new(),
+            left: Vec::new(),
+            ending: std::collections::HashMap::new(),
             caught: std::collections::HashMap::new(),
             caught_notes: std::collections::HashMap::new(),
             loggers: std::collections::HashMap::new(),
@@ -334,8 +342,9 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// Error value `v`, kept on the heap to be suppressed: its name, and what keeps it.
-    fn keep_suppressed(&mut self, v: Value) -> (String, Suppressed) {
+    /// Error value `v` of type `of`, kept on the heap to be suppressed: its name, and what keeps
+    /// it.
+    fn keep_suppressed(&mut self, v: Value, of: Ty) -> (String, Suppressed) {
         let items = moddil_sema::item_tree(self.db, self.program);
         // Shown in full, as Moddil source, under an error that leaves a test.
         let name = self.stack.shown(v.clone()).render(items);
@@ -349,7 +358,7 @@ impl<'a> Machine<'a> {
         let Value::Ref(ptr, _) = self.stack.alloc(v, None) else {
             unreachable!("the heap gives a pointer")
         };
-        (name, Suppressed { ptr, ty })
+        (name, Suppressed { ptr, ty, of })
     }
 
     /// The running task's traces and their suppressed values, a frame for each, made if none.
@@ -366,10 +375,16 @@ impl<'a> Machine<'a> {
         (traces, values)
     }
 
-    /// Frees the suppressed errors `gone`.
+    /// Value `v` of type `t` is left to nobody: its destructors run as the running step ends.
+    fn leave(&mut self, v: Value, t: &Ty) {
+        self.left.extend(self.dispatch.drop_glue(v, t, true));
+    }
+
+    /// Frees the suppressed errors `gone`, left to nobody.
     fn drop_suppressed(&mut self, gone: Vec<Suppressed>) {
         for s in gone {
-            drop(self.stack.free(&s.ptr));
+            let (v, ..) = self.stack.free(&s.ptr);
+            self.leave(v, &s.of);
         }
     }
 
@@ -589,24 +604,14 @@ impl<'a> Machine<'a> {
 
     /// Runs one statement, terminator or destructor call; the result once the run has ended.
     fn step(&mut self, observer: Observer<'_>) -> Option<Result<Value, Stop>> {
+        if self.stack.depth() == 0 {
+            return self.ending();
+        }
         // Running the destructors of a `Drop` terminator, one call at a time.
         match self.stack.pending_drop() {
             PendingDrop::None => {}
             PendingDrop::Finished => return None,
-            PendingDrop::Call((f, type_args, v)) => {
-                if let FnKind::Intrinsic(which) = self.dispatch.mono().kind(f) {
-                    self.native_drop(which, &type_args, &v);
-                    return None;
-                }
-                if self.stack.depth() >= MAX_DEPTH {
-                    let trap = self.trap(TrapClass::StackOverflow, None, Vec::new());
-                    return Some(Err(Stop::Trap(trap)));
-                }
-                let code = self.body(Item::Fn(f));
-                self.stack
-                    .push(Frame::new(code, vec![v], type_args, Ret::Drop));
-                return None;
-            }
+            PendingDrop::Call(call) => return self.destroy(call),
         }
         match self.stack.next_statement() {
             Some(s) => match self.statement(s, observer) {
@@ -620,11 +625,34 @@ impl<'a> Machine<'a> {
         }
     }
 
+    /// Calls a destructor, from the running task's top frame, or from none once it has ended.
+    fn destroy(&mut self, (f, type_args, v): DropCall) -> Option<Result<Value, Stop>> {
+        if let FnKind::Intrinsic(which) = self.dispatch.mono().kind(f) {
+            self.native_drop(which, &type_args, &v);
+            return None;
+        }
+        if self.stack.depth() >= MAX_DEPTH {
+            let trap = self.trap(TrapClass::StackOverflow, None, Vec::new());
+            return Some(Err(Stop::Trap(trap)));
+        }
+        let code = self.body(Item::Fn(f));
+        self.stack
+            .push(Frame::new(code, vec![v], type_args, Ret::Drop));
+        None
+    }
+
     fn statement(&mut self, s: &Statement, observer: Observer<'_>) -> Option<Stop> {
         match s {
             Statement::Suppressed(e) => {
                 let v = self.stack.operand(e);
-                let kept = self.keep_suppressed(v);
+                let of = match e {
+                    Operand::Copy(p) | Operand::Move(p) => {
+                        let items = self.dispatch.items();
+                        self.concrete(&self.stack.body().place_ty(items, p))
+                    }
+                    Operand::Const(_) => Ty::Unit,
+                };
+                let kept = self.keep_suppressed(v, of);
                 self.suppress(vec![kept]);
             }
             Statement::Trace { step, range, note } => {
@@ -676,6 +704,8 @@ impl<'a> Machine<'a> {
                     }
                 }
                 self.drop_suppressed(gone);
+                let left = std::mem::take(&mut self.left);
+                self.stack.drops_here(left);
             }
             Statement::Assign(place, r) => {
                 let v = self.rvalue(r);
@@ -836,14 +866,11 @@ impl<'a> Machine<'a> {
                         self.stack.goto(target);
                     }
                     Ret::Task => {
-                        if self.task_ends(Outcome::Value(value)) {
-                            return self.switch_next().map(Err);
-                        }
+                        return self.task_ends(Outcome::Value(value)).map(Err);
                     }
                     // The tracer was told: the task ends as it was to.
                     Ret::Ended(outcome) => {
-                        self.sched.end(self.stack.current(), *outcome);
-                        return self.switch_next().map(Err);
+                        return self.task_ended(*outcome).map(Err);
                     }
                     Ret::Drop | Ret::Top | Ret::Callback => {}
                 }
@@ -869,9 +896,7 @@ impl<'a> Machine<'a> {
                         self.stack.goto(target);
                     }
                     Ret::Task => {
-                        if self.task_ends(Outcome::Error(error)) {
-                            return self.switch_next().map(Err);
-                        }
+                        return self.task_ends(Outcome::Error(error)).map(Err);
                     }
                     _ => unreachable!("a checked program handles every error"),
                 }
@@ -1349,11 +1374,13 @@ impl<'a> Machine<'a> {
     }
 }
 
-/// A suppressed error (`err.suppressed.1`): its value, kept on the heap, and its type.
+/// A suppressed error (`err.suppressed.1`): its value, kept on the heap, the type it is shown as,
+/// and the one it is dropped as.
 #[derive(Clone)]
 pub(crate) struct Suppressed {
     ptr: Pointer,
     ty: Ty,
+    of: Ty,
 }
 
 /// A const argument's value (`generic.const.5`).

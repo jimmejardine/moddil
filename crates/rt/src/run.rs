@@ -1055,8 +1055,16 @@ pub unsafe extern "C" fn scope_run(
             s.sched.block(me, Wait::Scope(s_id));
             return None;
         }
-        let (r, d) = s.sched.scope_result(s_id);
-        dropped = d;
+        // A cancelled task takes nothing of it.
+        let cancelled = s.sched.cancelled(me);
+        let r = if cancelled {
+            dropped = s.sched.scope_abandoned(s_id);
+            Ok(None)
+        } else {
+            let (r, d) = s.sched.scope_result(s_id);
+            dropped = d;
+            r
+        };
         // The trace the scope's error goes on with: its task's; the others' go.
         winner = s
             .sched
@@ -1074,7 +1082,7 @@ pub unsafe extern "C" fn scope_run(
                 suppressed.push(Kept::copy(&e, glue, table));
             }
         }
-        if s.sched.cancelled(me) {
+        if cancelled {
             s.sched.start_unwinding(me);
             return Some(3);
         }

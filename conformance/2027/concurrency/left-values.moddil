@@ -1,0 +1,183 @@
+// covers: task.join.1, task.channel.2, task.cancel.1, err.suppressed.1, own.drop.trap.1
+
+// Values nobody takes are dropped: each test counts who shares `k` once they are.
+
+struct Held {
+    k: Rc<int>,
+    traps: bool,
+}
+
+impl Drop for Held {
+    fn drop(self) {
+        assert(!self.traps);
+    }
+}
+
+struct Oops {
+    k: Rc<int>,
+}
+
+struct Other;
+
+fn held(k: &Rc<int>) -> Held {
+    Held { k: k.share(), traps: false }
+}
+
+fn fails(k: &Rc<int>, how: int) -> Held with fail(Oops | Other) {
+    if how == 1 { fail(Oops { k: k.share() }) }
+    if how == 2 { fail(Other) }
+    held(k)
+}
+
+fn sharers(k: &Rc<int>) -> int {
+    Rc::strong_count(k)
+}
+
+test "the value of a task nobody joined" {
+    let k = 1.to_rc();
+    scope(|s| {
+        let t = s.spawn(|| held(&k));
+        1
+    });
+    sharers(&k)  // => 1
+}
+
+test "the value of a task given up before it ends" {
+    let k = 1.to_rc();
+    scope(|s| {
+        s.spawn(|| {
+            yield_now();
+            held(&k)
+        });
+        1
+    });
+    sharers(&k)  // => 1
+}
+
+test "the value of a task given up after it ends" {
+    let k = 1.to_rc();
+    scope(|s| {
+        {
+            let t = s.spawn(|| held(&k));
+            yield_now();
+            yield_now();
+        }
+        1
+    });
+    sharers(&k)  // => 1
+}
+
+test "the value of a scope's body, if a task of it fails" {
+    let k = 1.to_rc();
+    {
+        let r = try {
+            scope(|s| {
+                s.spawn(|| {
+                    yield_now();
+                    fails(&k, 1)?
+                })?;
+                held(&k)
+            })?
+        };
+        r.is_err()  // => true
+        ;
+    }
+    sharers(&k)  // => 1
+}
+
+test "the value of a scope in a task that is cancelled" {
+    let k = 1.to_rc();
+    {
+        let r = try {
+            scope(|s| {
+                let t = s.spawn(|| scope(|inner| {
+                    inner.spawn(|| {
+                        yield_now();
+                        yield_now();
+                        held(&k)
+                    });
+                    held(&k)
+                }));
+                yield_now();
+                fails(&k, 1)?
+            })?
+        };
+        r.is_err()  // => true
+        ;
+    }
+    sharers(&k)  // => 1
+}
+
+test "a suppressed error" {
+    let k = 1.to_rc();
+    {
+        let r = try {
+            scope(|s| {
+                s.spawn(|| fails(&k, 1)?)?;
+                s.spawn(|| fails(&k, 1)?)?;
+                1
+            })?
+        };
+        r.is_err()  // => true
+        ;
+    }
+    sharers(&k)  // => 1
+}
+
+test "an error suppressed by an `errdefer` block" {
+    let k = 1.to_rc();
+    {
+        let r = try {
+            errdefer {
+                fails(&k, 1)?;
+            }
+            fails(&k, 2)?
+        };
+        r.is_err()  // => true
+        ;
+    }
+    sharers(&k)  // => 1
+}
+
+test "an error of a set" {
+    let k = 1.to_rc();
+    {
+        let r = try { fails(&k, 1)? };
+        sharers(&k)  // => 2
+        ;
+    }
+    sharers(&k)  // => 1
+}
+
+test "a value sent to a channel whose receiver is gone" {
+    let k = 1.to_rc();
+    let (tx, rx) = channel::<Held>(1);
+    {
+        let gone = rx;
+    }
+    let sent = try { tx.send(held(&k))? };
+    let chosen = try {
+        select {
+            _ = tx.send(held(&k))? => 1,
+        }
+    };
+    (sent.is_err(), chosen.is_err(), sharers(&k))  // => (true, true, 1)
+}
+
+test "a destructor that traps as its task ends fails the isolated scope" {
+    let k = 1.to_rc();
+    {
+        let r = try {
+            scope(|s| {
+                s.spawn(|| {
+                    yield_now();
+                    (held(&k), Held { k: k.share(), traps: true }, held(&k))
+                });
+                1
+            }, isolate: true)?
+        };
+        r.is_err()  // => true
+        ;
+    }
+    sharers(&k)  // => 1
+}

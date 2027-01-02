@@ -52,6 +52,15 @@ impl Static {
 /// A destructor call waiting to run: the function, its type arguments, and the value.
 pub(crate) type DropCall = (FnId, Vec<Ty>, Value);
 
+/// Where a frame goes on once the destructors it runs have run.
+#[derive(Clone, Copy)]
+enum After {
+    /// At the start of a block.
+    Block(usize),
+    /// Where it is: after the statement it ran them for.
+    Here,
+}
+
 /// One call being run.
 pub(crate) struct Frame<'a> {
     body: &'a Body,
@@ -63,7 +72,7 @@ pub(crate) struct Frame<'a> {
     ret: Ret,
     /// While a `Drop` terminator runs: the destructors still to call, and where to go after.
     drops: Vec<DropCall>,
-    after_drops: Option<usize>,
+    after_drops: Option<After>,
     /// For a closure called through a borrow: where the closure is, to which its captures go
     /// back when the call returns.
     pub(crate) write_back: Option<Pointer>,
@@ -87,6 +96,11 @@ impl<'a> Frame<'a> {
             after_drops: None,
             write_back: None,
         }
+    }
+
+    /// The type of its result as its body has it, and the type arguments it runs with.
+    pub(crate) fn result_ty(&self) -> (&'a Ty, &[Ty]) {
+        (&self.body.locals[0].ty, &self.type_args)
     }
 
     /// Whether a trap here is reported where its caller called it: in a `#[track_caller]`
@@ -443,6 +457,8 @@ impl<'a> Stack<'a> {
     /// at the statement it has just run; it goes on in the cleanup block for that point.
     pub(crate) fn unwind_top(&mut self, at_terminator: bool) {
         let frame = self.top_mut();
+        // A statement's destructors are at the statement.
+        let at_terminator = at_terminator && !matches!(frame.after_drops, Some(After::Here));
         let stmt = if at_terminator {
             frame.body.blocks[frame.block].statements.len()
         } else {
@@ -466,7 +482,17 @@ impl<'a> Stack<'a> {
     pub(crate) fn start_drops(&mut self, calls: Vec<DropCall>, after: usize) {
         let frame = self.top_mut();
         frame.drops = calls;
-        frame.after_drops = Some(after);
+        frame.after_drops = Some(After::Block(after));
+    }
+
+    /// Runs `calls` for the statement the top frame has just run, before it goes on.
+    pub(crate) fn drops_here(&mut self, calls: Vec<DropCall>) {
+        if calls.is_empty() {
+            return;
+        }
+        let frame = self.top_mut();
+        frame.drops = calls;
+        frame.after_drops = Some(After::Here);
     }
 
     /// Runs `calls`, then the top frame's cleanup, where [`Stack::unwind_top`] has put it.
@@ -476,7 +502,7 @@ impl<'a> Stack<'a> {
         }
         let frame = self.top_mut();
         frame.drops = calls;
-        frame.after_drops = Some(frame.block);
+        frame.after_drops = Some(After::Block(frame.block));
     }
 
     /// What the top frame's running `Drop` terminator has left to run, taken from it.
@@ -498,7 +524,9 @@ impl<'a> Stack<'a> {
         };
         if frame.drops.is_empty() {
             frame.after_drops = None;
-            self.goto(after);
+            if let After::Block(b) = after {
+                self.goto(b);
+            }
             PendingDrop::Finished
         } else {
             PendingDrop::Call(frame.drops.remove(0))

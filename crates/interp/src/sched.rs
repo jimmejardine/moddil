@@ -1,14 +1,15 @@
 //! The scheduler (`task.sched.1`): `moddil-sched`'s, native code's runtime's too, with values as
-//! the interpreter's and traps as [`Trap`]. The interpreter runs destructors itself, so it gives
-//! tasks no drop glue and gets no values back to drop.
+//! the interpreter's and traps as [`Trap`]. What drops a value is its type, which says which
+//! destructors the interpreter runs.
 
 use crate::Trap;
 use crate::value::Value;
+use moddil_sema::Ty;
 
 pub(crate) use moddil_sched::{Executor, Op, OsSource, Wait};
 
 /// The scheduler of a run.
-pub(crate) type Scheduler = moddil_sched::Scheduler<Value, Trap, (), RunOs>;
+pub(crate) type Scheduler = moddil_sched::Scheduler<Value, Trap, Ty, RunOs>;
 /// How a task ended.
 pub(crate) type Outcome = moddil_sched::Outcome<Value>;
 /// Why a scope failed.

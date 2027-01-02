@@ -67,12 +67,6 @@ Option<E>) -> Option<E>` of an `Option<A | B>` runs in the interpreter, and nati
 code cannot compile a trap without a site": `error_set_call` gives the member's method the place of
 the set for its result, where a member is written beside its id.
 
-**P208. The interpreter drops no value of a task nobody joined** (`crates/interp`
-`machine/tasks.rs`; S). Nor one sent to a channel whose receiver is gone. With
-`struct D { k: Rc<int> }`, its `Drop`, and `fn d(k: &Rc<int>) -> D { D { k: k.share() } }`, after
-`scope(|s| { let t = s.spawn(|| d(&k)); 1 })` the strong count of `k` is 2, and 1 on every other
-runner. Tasks are spawned with no drop, and what `detach` and `end` give back is not looked at.
-
 **P209. A refined error type is not supported in an error set** (`crates/lower` `error.rs`,
 `call.rs`, `crates/mir` `collect.rs`, `crates/interp` `calls.rs`; S). Given `fn fl<E>(e: E) with
 fail(E) { fail(e); }` and `fn f<E: Debug>(e: E) -> bool { let r = try { fl(e)? }; r.is_err() }`,

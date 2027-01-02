@@ -12,7 +12,7 @@ use moddil_syntax::TextRange;
 use super::Machine;
 use crate::calls::tuple;
 use crate::sched::{Failure, Op, Outcome, Wait};
-use crate::stack::{Frame, Ret, Static};
+use crate::stack::{DropCall, Frame, Ret, Static};
 use crate::value::{Pointer, Value};
 use crate::{Stop, Trap};
 
@@ -32,7 +32,7 @@ pub(super) enum Pending {
     SelectTaken {
         c: usize,
         n: u64,
-        op: ArmOp,
+        op: Box<ArmOp>,
         index: usize,
     },
     Recv(usize),
@@ -60,9 +60,17 @@ pub(super) struct ArmOp {
     /// (`task.select.5`).
     ready_only: bool,
     payload: Option<Pointer>,
+    /// The type of the value it sends.
+    sends: Option<Ty>,
     result: Pointer,
     error: Pointer,
     failed: Pointer,
+}
+
+/// The types of what a task may end with: what drops it, if nobody takes it.
+struct EndsWith {
+    value: Ty,
+    error: Ty,
 }
 
 /// How an operation went: done, with a result or an error; waiting; or to be unwound.
@@ -70,8 +78,6 @@ enum Attempt {
     Done(Result<Value, Value>),
     Wait(Pending, Wait),
     Unwind,
-    /// Unwinding, started already.
-    Unwound,
     /// Unwinding to a function a task of a scope `escape`d to, the task not cancelled
     /// (`expr.escape.3`).
     Escaped,
@@ -86,9 +92,11 @@ impl Machine<'_> {
         };
         let id = id_of(v);
         match handle {
-            // The interpreter drops values itself, so the scheduler gives none back.
             Handle::Task => {
-                self.sched.detach(id);
+                if let Some((t, v)) = self.sched.detach(id) {
+                    let calls = self.dispatch.drop_glue(v, &t, true);
+                    self.drops_first(calls);
+                }
             }
             Handle::Sender => {
                 let me = self.stack.current();
@@ -104,9 +112,19 @@ impl Machine<'_> {
                         .into_iter()
                         .flat_map(|x| self.dispatch.drop_glue(x, &t, true))
                         .collect();
-                    self.stack.drops_first(calls);
+                    self.drops_first(calls);
                 }
             }
+        }
+    }
+
+    /// Runs `calls` before the destructors left to run where the running one is.
+    fn drops_first(&mut self, calls: Vec<DropCall>) {
+        if self.stack.depth() == 0 {
+            let me = self.stack.current();
+            self.ending.entry(me).or_default().splice(0..0, calls);
+        } else {
+            self.stack.drops_first(calls);
         }
     }
 
@@ -202,8 +220,9 @@ impl Machine<'_> {
             // The body runs at once, as the scope's first task (`task.scope.1`).
             TaskOp::ScopeRun => {
                 let s = id_of(&self.stack.deref(&values[0]));
-                let t = self.start_task(&args[0], &values[1], vec![values[0].clone()]);
-                let n = self.sched.spawn(s, true, None);
+                let (t, types) = self.start_task(&args[0], &values[1], vec![values[0].clone()]);
+                let n = self.sched.spawn(s, true, Some(types.value));
+                self.sched.set_error_drop(n, Some(types.error));
                 debug_assert_eq!(n, t, "tasks are numbered as they start");
                 self.sched.place(t, -1, me);
                 self.captured(&values[1], t, me);
@@ -214,8 +233,9 @@ impl Machine<'_> {
             }
             TaskOp::Spawn => {
                 let s = id_of(&self.stack.deref(&values[0]));
-                let t = self.start_task(&args[0], &values[1], Vec::new());
-                let n = self.sched.spawn(s, false, None);
+                let (t, types) = self.start_task(&args[0], &values[1], Vec::new());
+                let n = self.sched.spawn(s, false, Some(types.value));
+                self.sched.set_error_drop(n, Some(types.error));
                 debug_assert_eq!(n, t, "tasks are numbered as they start");
                 let on = match &values[2] {
                     Value::Adt { fields, .. } => fields[0].as_int(),
@@ -330,6 +350,11 @@ impl Machine<'_> {
                     op,
                     ready_only: arm.op == SelectOp::Ready,
                     payload: arm.send.as_ref().map(|p| self.stack.resolve(p)),
+                    sends: arm.send.as_ref().map(|p| {
+                        let items = self.dispatch.items();
+                        let held = p.clone().downcast(1).field(0);
+                        self.concrete(&self.stack.body().place_ty(items, &held))
+                    }),
                     result: self.stack.resolve(&arm.result),
                     error: self.stack.resolve(&arm.error),
                     failed: self.stack.resolve(&arm.failed),
@@ -380,7 +405,6 @@ impl Machine<'_> {
         }
     }
 
-    /// A task running closure `f` (of type `ty`) with `args`, in a stack of its own.
     /// Task `t` was moved `v`: the ends of channels it owns are `t`'s from now on, and task
     /// `from`'s no more (`task.sched.1`).
     fn moved(&mut self, v: &Value, t: usize, from: Option<usize>) {
@@ -422,7 +446,9 @@ impl Machine<'_> {
         }
     }
 
-    fn start_task(&mut self, ty: &Ty, f: &Value, args: Vec<Value>) -> usize {
+    /// A task running closure `f` (of type `ty`) with `args`, in a stack of its own, and the types
+    /// of what it may end with.
+    fn start_task(&mut self, ty: &Ty, f: &Value, args: Vec<Value>) -> (usize, EndsWith) {
         let Ty::Closure(c) = self.concrete(ty) else {
             unreachable!("a task's closure")
         };
@@ -446,6 +472,11 @@ impl Machine<'_> {
             ),
         };
         let spawned = args_none;
+        let (ret, targs) = frame.result_ty();
+        let types = EndsWith {
+            value: self.dispatch.mono().concrete(ret, targs),
+            error: self.dispatch.mono().concrete(&c.fails, &[]),
+        };
         let t = self.stack.add_task(frame);
         self.inherit_alloc(t);
         // A spawned task is a span its tracer is told of (`obs.span.5`): the prelude's
@@ -459,13 +490,13 @@ impl Machine<'_> {
                 .push_on(t, Frame::new(code, Vec::new(), Vec::new(), Ret::Drop));
             self.told.insert(t);
         }
-        t
+        (t, types)
     }
 
-    /// The running task's closure has ended with `outcome`: whether the task has ended. It
-    /// has not if a tracer was told of its beginning (`obs.span.5`): the prelude's
-    /// `__task_end` runs first, and the task ends when that returns.
-    pub(super) fn task_ends(&mut self, outcome: Outcome) -> bool {
+    /// The running task's closure has ended with `outcome`, and so has the task, unless a tracer
+    /// was told of its beginning (`obs.span.5`): the prelude's `__task_end` runs first, and the
+    /// task ends when that returns.
+    pub(super) fn task_ends(&mut self, outcome: Outcome) -> Option<Stop> {
         let me = self.stack.current();
         let end = Helper::TaskEnd.func(self.dispatch.items());
         if let (true, Some(end)) = (self.told.remove(&me), end) {
@@ -473,10 +504,39 @@ impl Machine<'_> {
             let ret = Ret::Ended(Box::new(outcome));
             self.stack
                 .push(Frame::new(code, Vec::new(), Vec::new(), ret));
-            return false;
+            return None;
         }
-        self.sched.end(me, outcome);
-        true
+        self.task_ended(outcome)
+    }
+
+    /// The running task has ended with `outcome`: another runs, once what nobody will take of it
+    /// is dropped.
+    pub(super) fn task_ended(&mut self, outcome: Outcome) -> Option<Stop> {
+        let me = self.stack.current();
+        let calls: Vec<_> = (self.sched.end(me, outcome).into_iter())
+            .flat_map(|(t, v)| self.dispatch.drop_glue(v, &t, true))
+            .collect();
+        if calls.is_empty() {
+            return self.switch_next();
+        }
+        self.ending.insert(me, calls);
+        None
+    }
+
+    /// The running task has ended, and runs its next destructor ([`Machine::task_ended`]), or
+    /// another task runs.
+    pub(super) fn ending(&mut self) -> Option<Result<Value, Stop>> {
+        let me = self.stack.current();
+        match self.ending.get_mut(&me) {
+            Some(calls) if !calls.is_empty() => {
+                let call = calls.remove(0);
+                self.destroy(call)
+            }
+            _ => {
+                self.ending.remove(&me);
+                self.switch_next().map(Err)
+            }
+        }
     }
 
     /// Tries operation `p` for the running task: it is done, the task waits, or (cancelled) it
@@ -496,9 +556,8 @@ impl Machine<'_> {
                 self.switch_next()
             }
             Attempt::Unwind => self.unwind_here(),
-            Attempt::Unwound => None,
             Attempt::Escaped => {
-                self.stack.unwind_top(true);
+                self.unwind_top();
                 None
             }
         }
@@ -510,10 +569,7 @@ impl Machine<'_> {
         // `send` was to send is dropped (`task.cancel.1`).
         if self.sched.cancelled(me) && !matches!(p, Pending::Scope(_)) {
             if let Pending::Send(_, v, t) = p {
-                let calls = self.dispatch.drop_glue(v, &t, true);
-                self.unwind_here();
-                self.stack.drops_before_cleanup(calls);
-                return Attempt::Unwound;
+                self.leave(v, &t);
             }
             return Attempt::Unwind;
         }
@@ -558,15 +614,31 @@ impl Machine<'_> {
                 }
                 let winner = self.sched.failure_task(s);
                 let tasks = self.sched.scope_tasks(s).to_vec();
-                let (result, _) = self.sched.scope_result(s);
+                // A cancelled task takes nothing of it.
+                let cancelled = self.sched.cancelled(me);
+                let (result, dropped) = if cancelled {
+                    (Ok(None), self.sched.scope_abandoned(s))
+                } else {
+                    self.sched.scope_result(s)
+                };
                 // The failures after the first, suppressed with the scope's error.
                 let mut kept = Vec::new();
-                for (f, ..) in self.sched.take_suppressed(s) {
+                for (f, t, _) in self.sched.take_suppressed(s) {
                     if let Failure::Error(e) = f {
-                        kept.push(self.keep_suppressed(e));
+                        kept.push(self.keep_suppressed(e, t.unwrap_or(Ty::Unit)));
                     }
                 }
-                if self.sched.cancelled(me) {
+                if !matches!(result, Err(Failure::Error(_))) {
+                    let gone = kept.drain(..).map(|(_, s)| s).collect();
+                    self.drop_suppressed(gone);
+                    for &t in &tasks {
+                        self.forget_trace(t);
+                    }
+                }
+                for (t, v) in dropped {
+                    self.leave(v, &t);
+                }
+                if cancelled {
                     return Attempt::Unwind;
                 }
                 match result {
@@ -592,6 +664,7 @@ impl Machine<'_> {
             }
             Pending::Send(c, v, t) => {
                 if !self.sched.receiver_alive(c) {
+                    self.leave(v, &t);
                     return Attempt::Done(Err(self.natives.unit_struct(LangType::Closed)));
                 }
                 if !self.sched.can_send(c) {
@@ -647,25 +720,32 @@ impl Machine<'_> {
         }
     }
 
-    /// Gives the running task's top frame the result of the call it is at.
+    /// Gives the running task's top frame the result of the call it is at, once what the call left
+    /// to nobody is dropped.
     pub(super) fn deliver(&mut self, ret: Ret, outcome: Result<Value, Value>) -> Option<Stop> {
-        match (ret, outcome) {
+        let target = match (ret, outcome) {
             (Ret::To(dest, target, _), Ok(v)) => {
                 self.stack.store(&dest, v);
-                self.stack.goto(target);
+                target
             }
             (Ret::To(_, _, Some((err, target))), Err(e)) => {
                 self.stack.store(&err, e);
-                self.stack.goto(target);
+                target
             }
             _ => unreachable!("a checked program handles every error"),
+        };
+        let left = std::mem::take(&mut self.left);
+        if left.is_empty() {
+            self.stack.goto(target);
+        } else {
+            self.stack.start_drops(left, target);
         }
         None
     }
 
     /// Runs the next ready task, trying again the operation it was suspended in. With none
     /// ready, the run is deadlocked: every task waits.
-    pub(super) fn switch_next(&mut self) -> Option<Stop> {
+    fn switch_next(&mut self) -> Option<Stop> {
         let Some(t) = self.sched.next_ready() else {
             // Where the running task waits; one that has ended is nowhere, and the deadlock is
             // reported at the start of the first file, as native code reports it.
@@ -696,8 +776,15 @@ impl Machine<'_> {
     fn unwind_here(&mut self) -> Option<Stop> {
         let me = self.stack.current();
         self.sched.start_unwinding(me);
-        self.stack.unwind_top(true);
+        self.unwind_top();
         None
+    }
+
+    /// The top frame unwinds from the call it is at, once what the call left to nobody is dropped.
+    fn unwind_top(&mut self) {
+        self.stack.unwind_top(true);
+        let left = std::mem::take(&mut self.left);
+        self.stack.drops_before_cleanup(left);
     }
 
     /// A trap: in an isolated scope (and not while unwinding), it fails the scope with
@@ -742,22 +829,16 @@ impl Machine<'_> {
                 self.stack.unwind_top(true);
                 None
             }
+            // A task that has ended goes on with what it has left to drop.
+            Ret::Drop if self.stack.depth() == 0 => None,
             Ret::Drop => {
                 let left = self.stack.take_drops();
                 self.stack.unwind_top(true);
                 self.stack.drops_before_cleanup(left);
                 None
             }
-            Ret::Task => {
-                if self.task_ends(Outcome::Cancelled) {
-                    return self.switch_next();
-                }
-                None
-            }
-            Ret::Ended(_) => {
-                self.sched.end(self.stack.current(), Outcome::Cancelled);
-                self.switch_next()
-            }
+            Ret::Task => self.task_ends(Outcome::Cancelled),
+            Ret::Ended(_) => self.task_ended(Outcome::Cancelled),
             Ret::Top | Ret::Callback => unreachable!("only a task unwinds"),
         }
     }
@@ -817,10 +898,21 @@ impl Machine<'_> {
                     if let (n, true) = self.sched.push(c, v) {
                         let (op, index) = (o.clone(), i);
                         let w = Wait::Taken(c, n);
-                        return Attempt::Wait(Pending::SelectTaken { c, n, op, index }, w);
+                        return Attempt::Wait(
+                            Pending::SelectTaken {
+                                c,
+                                n,
+                                op: Box::new(op),
+                                index,
+                            },
+                            w,
+                        );
                     }
                     Ok(Value::Unit)
                 } else {
+                    if let Some(t) = o.sends.clone() {
+                        self.leave(v, &t);
+                    }
                     Err(self.natives.unit_struct(LangType::Closed))
                 }
             }

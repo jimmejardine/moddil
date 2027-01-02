@@ -93,6 +93,14 @@ impl<'a> Dispatch<'a> {
                 let (v, t) = *o;
                 self.glue(v, &t, own, out);
             }
+            // An error of a set is dropped as the member it is.
+            (v @ Value::Adt { .. }, Ty::Errors(members)) => {
+                let Value::Adt { adt, .. } = &v else { return };
+                let is = |m: &&Ty| self.items().plain(m).adt() == Some(*adt);
+                if let Some(m) = members.iter().find(is) {
+                    self.glue(v, m, true, out);
+                }
+            }
             (v @ Value::Adt { .. }, Ty::Adt(a, ..))
                 if own && self.items().destructor_trait(*a).is_some() =>
             {
